@@ -1,5 +1,3 @@
-import os
-import tempfile
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
@@ -14,30 +12,15 @@ except ImportError:
 
 
 def _convert_xlsx(
-    input_stream,
+    input_stream: BinaryIO,
     input_info: InputInfo,
     output_info: OutputInfo | None = None,
     **kwargs,
 ) -> str:
-    tmp_file_path = None
-
-    original_pos = input_stream.tell()
     try:
-        # write stream to tmp file
-        with tempfile.NamedTemporaryFile(
-            suffix=input_info.extension or ".xlsx", delete=False
-        ) as tmp_file:
-            tmp_file_path = tmp_file.name
-            while True:
-                chunk = input_stream.read(8192)
-                if not chunk:
-                    break
-                tmp_file.write(chunk)
-            tmp_file.flush()
-
         html_parts = []
 
-        wb = load_workbook(filename=tmp_file_path, read_only=True, data_only=True)
+        wb = load_workbook(input_stream, read_only=True, data_only=True)
 
         # read sheet
         for sheet_name in wb.sheetnames:
@@ -75,10 +58,7 @@ def _convert_xlsx(
         return "\n".join(html_parts)
 
     finally:
-        input_stream.seek(original_pos)
-        # clear
-        if tmp_file_path and os.path.exists(tmp_file_path):
-            os.remove(tmp_file_path)
+        pass
 
 
 class XlsxConverter(BaseConverter):
