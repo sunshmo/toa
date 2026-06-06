@@ -1,0 +1,56 @@
+# Git
+.git
+.github
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg
+.venv
+.env
+.tox
+.mypy_cache
+.ruff_cache
+
+# IDE
+.idea
+.vscode
+
+# Worktree
+worktree
+
+# Test artifacts
+.coverage
+htmlcov
+coverage.xml
+
+# Build artifacts
+dist
+build
+*.egg-info
+
+# Misc
+*.log
+.DS_Store
+
+*.pid
+pytest_cache
+
+
+# test
+tests/
+
+# documents
+docs/
+*.md
+!README.md
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml

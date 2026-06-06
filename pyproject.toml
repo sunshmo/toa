@@ -1,0 +1,107 @@
+[project]
+name = "toa"
+dynamic = ["version"]
+description = "Convert documents (txt, markdown, pdf, etc.) to HTML"
+keywords = ["file-parser", "document-parser", "pdf", "excel", "audio", "video"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [
+    {name = "sunshmo", "email" = "sunsilently@outlook.com"}
+]
+dependencies = [
+    "charset-normalizer>=3.4.7",
+    "httpx[socks]>=0.28.1",
+    "magika>=0.5.1",
+    "markdownify>=1.2.2",
+    "mcp>=1.27.2",
+    "mistune>=3.2.1",
+    "onnxruntime>=1.20.1",
+    "pygments>=2.20.0",
+    "python-socks>=2.8.1",
+    "websockets>=16.0",
+]
+
+[project.optional-dependencies]
+csv = ["pandas"]
+docx = ["mammoth"]
+epub = ["selectolax"]
+excel = ["openpyxl", "xlrd"]
+outlook = ["olefile"]
+pdf = ["pdfplumber"]
+pptx = ["python-pptx"]
+rss = ["feedparser"]
+audio = ["vosk"]
+video = ["opencv-python"]
+
+lite = [
+    "pandas",
+    "mammoth",
+    "selectolax",
+    "openpyxl",
+    "xlrd",
+    "olefile",
+    "pdfplumber",
+    "python-pptx",
+    "feedparser",
+    "vosk",
+]
+
+all = [
+    "pandas",
+    "mammoth",
+    "selectolax",
+    "openpyxl",
+    "xlrd",
+    "olefile",
+    "pdfplumber",
+    "python-pptx",
+    "feedparser",
+    "vosk",
+    "opencv-python",
+]
+
+[project.urls]
+Homepage = "https://github.com/sunshmo/toa"
+Repository = "https://github.com/sunshmo/toa"
+
+[project.scripts]
+toa = "toa.__main__:main"
+toa-mcp = "toa.__mcp__:main"
+
+[tool.hatch.version]
+path = "src/toa/__version__.py"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/toa"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/toa"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.1.0",
+    "ruff>=0.15.14",
+]
+
+[tool.mypy]
+ignore_missing_imports = true
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "B", "UP"]
+ignore = [
+    "E501",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+

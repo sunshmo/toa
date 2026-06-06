@@ -1,0 +1,47 @@
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ffmpeg \
+        ca-certificates \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+
+RUN pip install --no-cache .[all]
+
+RUN ffmpeg -version | head -n1
+
+
+RUN INSTALLED=false; \
+    if [ "$INSTALL_EASYOCR" = "true" ]; then \
+        pip install --no-cache-dir easyocr; \
+        INSTALLED=true; \
+    fi; \
+    if [ "$INSTALL_PADDLEOCR" = "true" ]; then \
+        pip install --no-cache-dir paddlepaddle paddleocr; \
+        INSTALLED=true; \
+    fi; \
+    if [ "$INSTALL_TESSERACT" = "true" ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends \
+            tesseract-ocr \
+            tesseract-ocr-eng \
+            tesseract-ocr-chi-sim \
+        && \
+        pip install --no-cache-dir pytesseract && \
+        rm -rf /var/lib/apt/lists/*; \
+        INSTALLED=true; \
+    fi; \
+    if [ "$INSTALLED" = "false" ]; then \
+        pip install --no-cache-dir paddlepaddle paddleocr; \
+    fi
+
+
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["docker-entrypoint.sh"]
+

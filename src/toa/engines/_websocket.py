@@ -1,0 +1,270 @@
+import asyncio
+import io
+import queue
+import threading
+
+import websockets
+from websockets.exceptions import ConnectionClosed, WebSocketException
+
+
+class WebSocketStreamWrapper(io.RawIOBase):
+    """WebSocket stream wrapper based on the websockets library"""
+
+    def __init__(self, uri: str, **kwargs):
+        self.uri = uri
+        self.kwargs = kwargs
+
+        # Required properties of the synchronization adapter
+        self._loop = None
+        self._ws = None
+        self._closed = False
+        self._buffer = b""
+        self._buffer_pos = 0
+        self._message_queue: queue.Queue = queue.Queue()
+
+        # Asynchronous tasks
+        self._receive_task = None
+        self._background_thread = None
+        self._stop_receiving = False
+
+        # Connect and start receiving
+        self._connect()
+        self._start_background_loop()
+
+    def _connect(self):
+        """Establish a WebSocket connection in the event loop."""
+        # Create a new event loop (for background threads).
+        self._loop = asyncio.new_event_loop()
+
+        async def connect_ws():
+            _timeout = self.kwargs.get("timeout", 10)
+            subprotocols = self.kwargs.get("subprotocols")
+
+            # Establish connection
+            self._ws = await websockets.connect(
+                self.uri,
+                subprotocols=subprotocols,
+                close_timeout=5,  # shutdown timeout
+            )
+
+            # Send initialization message
+            init_message = self.kwargs.get("init_message")
+            if init_message:
+                if isinstance(init_message, dict):
+                    import json
+
+                    init_message = json.dumps(init_message)
+                await self._ws.send(init_message)
+
+        # Run the connection in the event loop
+        self._loop.run_until_complete(connect_ws())
+
+        # Brief wait for connection to be established
+        import time
+
+        timeout = self.kwargs.get("timeout", 30)
+        start_time = time.time()
+        while self._ws is None and time.time() - start_time < timeout:
+            time.sleep(0.01)
+
+        if self._ws is None:
+            raise ConnectionError(f"Failed to connect to {self.uri}")
+
+    def _start_background_loop(self):
+        """Start the event loop in a background thread"""
+
+        def run_loop():
+            asyncio.set_event_loop(self._loop)
+            self._loop.run_forever()
+
+        self._background_thread = threading.Thread(target=run_loop, daemon=True)
+        self._background_thread.start()
+
+        # Start receiving task
+        self._start_receiving()
+
+    def _start_receiving(self):
+        """Start background task receiving"""
+
+        async def receive_messages():
+            while not self._stop_receiving:
+                try:
+                    # Set a receive timeout to check the stop flag.
+                    message = await asyncio.wait_for(self._ws.recv(), timeout=0.1)
+
+                    if message:
+                        # Convert to bytes
+                        if isinstance(message, str):
+                            message = message.encode("utf-8")
+
+                        # Check closing tag
+                        if message == b"__END__":
+                            break
+
+                        self._message_queue.put(message)
+
+                except TimeoutError:
+                    continue
+                except ConnectionClosed:
+                    break
+                except Exception as e:
+                    print(f"WebSocket receive error: {e}")
+                    break
+
+            # Send end tag
+            self._message_queue.put(None)
+
+        # The receiving task runs in a background event loop.
+        self._receive_task = asyncio.run_coroutine_threadsafe(
+            receive_messages(), self._loop
+        )
+
+    def read(self, size: int = -1) -> bytes:
+        """read data"""
+        if self._closed:
+            raise ValueError("I/O operation on closed stream")
+
+        # Read from the buffer first
+        if self._buffer and self._buffer_pos < len(self._buffer):
+            remaining = len(self._buffer) - self._buffer_pos
+            if size == -1 or size >= remaining:
+                data = self._buffer[self._buffer_pos :]
+                self._buffer = b""
+                self._buffer_pos = 0
+                return data
+            else:
+                data = self._buffer[self._buffer_pos : self._buffer_pos + size]
+                self._buffer_pos += size
+                return data
+
+        if size == -1:
+            # Read all remaining messages
+            chunks = []
+            while True:
+                try:
+                    message = self._message_queue.get(timeout=1)
+                    if message is None:
+                        break
+                    chunks.append(message)
+                except queue.Empty:
+                    break
+            return b"".join(chunks)
+        else:
+            # Read the specified size
+            data = b""
+            while len(data) < size:
+                try:
+                    message = self._message_queue.get(timeout=1)
+                    if message is None:
+                        break
+                    data += message
+                except queue.Empty:
+                    break
+
+            # cache excess
+            if len(data) > size:
+                self._buffer = data[size:]
+                self._buffer_pos = 0
+                data = data[:size]
+
+            return data
+
+    def write(self, data: bytes) -> int:  # type: ignore
+        """send data"""
+        if not self._ws:
+            raise ValueError("WebSocket is not opened")
+
+        if self._closed:
+            raise ValueError("I/O operation on closed stream")
+
+        if not isinstance(data, bytes):
+            raise TypeError("data must be bytes")
+
+        # Send asynchronously
+        async def send_data():
+            chunk_size = self.kwargs.get("chunk_size", 65536)
+            sent = 0
+
+            for i in range(0, len(data), chunk_size):
+                chunk = data[i : i + chunk_size]
+                await self._ws.send(chunk)
+                sent += len(chunk)
+
+            return sent
+
+        future = asyncio.run_coroutine_threadsafe(send_data(), self._loop)
+        return future.result(timeout=self.kwargs.get("timeout", 30))
+
+    def close(self) -> None:
+        """close connection"""
+        if not self._closed:
+            self._stop_receiving = True
+
+            # close WebSocket
+            if self._ws and self._loop:
+
+                async def close_ws():
+                    try:
+                        await self._ws.send(b"__END__")
+                        await self._ws.close()
+                    except WebSocketException:
+                        pass
+
+                asyncio.run_coroutine_threadsafe(close_ws(), self._loop)
+
+            # Waiting for the task to complete
+            if self._receive_task:
+                try:
+                    self._receive_task.result(timeout=5)
+                except TimeoutError:
+                    pass
+
+            # stop event loop
+            if self._loop:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+
+            # Wait for background thread
+            if self._background_thread and self._background_thread.is_alive():
+                self._background_thread.join(timeout=5)
+
+            self._closed = True
+
+    def readable(self) -> bool:
+        return not self._closed
+
+    def writable(self) -> bool:
+        return not self._closed
+
+    def seekable(self) -> bool:
+        return False
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        raise io.UnsupportedOperation("WebSocket doesn't support seek")
+
+    def tell(self) -> int:
+        raise io.UnsupportedOperation("WebSocket doesn't support tell")
+
+    def flush(self) -> None:
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+
+"""
+with WebSocketStreamWrapper("ws://localhost:8000/ws") as ws:
+    # send data
+    ws.write(b"Hello WebSocket!")
+
+    # read data
+    response = ws.read(1024)
+    print(f"Received: {response}")
+
+"""
