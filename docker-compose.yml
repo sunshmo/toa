@@ -1,0 +1,12 @@
+services:
+  toa-cli:
+    image: sunshmo/toa:latest
+    entrypoint: ["toa"]
+    command: ["--help"]
+    stdin_open: true
+    tty: true
+  toa-mcp:
+    image: sunshmo/toa:latest
+    entrypoint: ["toa-mcp", "--transport", "http"]
+    ports:
+      - "56156:56156"

@@ -37,7 +37,7 @@ async def with_stdio():
 
     server_params = StdioServerParameters(
         command="docker",
-        args=["run", "--rm", "-i", "-v", "./:/data", "toa:latest", "toa-mcp", "--transport", "stdio"],
+        args=["run", "--rm", "-i", "-v", "./:/data", "sunshmo/toa:latest", "toa-mcp", "--transport", "stdio"],
     )
 
     async with stdio_client(server_params) as (read_stream, write_stream):

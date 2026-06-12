@@ -8,10 +8,7 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
-COPY src/ ./src/
-
-RUN pip install --no-cache .[all]
+RUN pip install --no-cache "toa[all]"
 
 RUN ffmpeg -version | head -n1
 

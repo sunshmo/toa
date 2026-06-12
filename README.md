@@ -28,18 +28,14 @@ Of course, Toa can also convert HTML to Markdown.
 
 ## Install
 
-- [Install code dependencies](#install-code-dependencies)
-- [Install with docker](#install-with-docker)
-
-
-### Install code dependencies
-
-
-Install via code, suitable for developers
 ```bash
-uv add toa
-# or
 pip install toa
+```
+
+Can be used after installation
+```bash
+toa -h
+toa-mcp -help
 ```
 
 It may only support following content can be converted to HTML.
@@ -50,7 +46,6 @@ It may only support following content can be converted to HTML.
 Extras: `[mcp]`, `[csv]`, `[docx]`, `[epub]`, `[excel]`, `[outlook]`, `[pdf]`, `[pptx]`, `[rss]`, `[audio]`, `[video]`
 
 ```bash
-# for convenience, `uv` as the primary tool here
 uv add 'toa[mcp, csv, excel]'
 ```
 
@@ -62,26 +57,6 @@ uv add 'toa[mcp, csv, excel]'
 ```bash
 uv add paddlepaddle paddleocr
 ```
-
-
-### Install with docker
-
-Using Docker to build eliminates the hassle of OCR installation.
-```bash
-# from source
-# docker build -t toa:latest .
-
-# from the built image
-docker pull toa:latest
-```
-
-Using `toa` CLI capabilities
-```bash
-docker run --rm toa:latest toa md.md
-```
-
-
-Using [toa-mcp](#toa-mcp-integrations) server capabilities
 
 
 ## Usage
@@ -124,7 +99,7 @@ toa wss://examples.com/wss
 
 fetch from ftp server
 ```bash
-ftp://ftp.example.com/readme.txt
+toa ftp://ftp.example.com/readme.txt
 ```
 
 
@@ -139,70 +114,6 @@ print(result.content)  # <p>md.md</p>
 ```
 
 
-## Plugin
-
-In reality, there may be files that Toa currently does not support for conversion, or you may want to override Toa's default capabilities. In such cases, you can achieve this by using an extension plugin.
-
-You can do like this:
-1. Implement a class that inherits from BaseConverter
-1. then register the converter with Toa
-
-
-Below is one full example scenario.
-
-```py
-from typing import BinaryIO
-
-from toa import Toa, BaseConverter, InputInfo, OutputInfo, ConversionResult
-
-
-class MyToaConverter(BaseConverter):
-    def __init__(self) -> None:
-        super().__init__()
-
-    @property
-    def check_dependencies(self) -> bool:
-        """
-        Returns a boolean value. Returns True if there are no external dependencies;
-        otherwise, the conversion will throw an error.
-        """
-        return True
-
-    @property
-    def suffixes(self) -> list[str]:
-        """Define extension (Format: ['.toa'])"""
-        return [".toa"]
-
-    @property
-    def mime_types(self) -> list[str]:
-        return []
-
-    def convert(
-        self,
-        input_stream: BinaryIO,
-        input_info: InputInfo,
-        output_info: OutputInfo | None = None,
-        **kwargs,
-    ) -> ConversionResult:
-        return ConversionResult(content="Result from plugin conversion")
-
-
-toa = Toa()
-
-# register
-toa.add_converter(MyToaConverter())
-
-result = toa.convert("abc.toa")
-print(result.content)
-```
-
-> [!note]
-> Either `suffixes` or `mime_types` must be a value that is not of type `NoneType`.
-
-> [!tip]
-> If you don't want to use the built-in templates, you can implement one or more methods that return HTML strings, and then set `wrapper` as the method name.
-
-
 ## toa-mcp
 
 Toa has built-in MCP capabilities. The corresponding separate command is `toa-mcp`. `toa-mcp` is a server based on the **MCP (Model Context Protocol)** protocol, providing a standardized API interface for the `toa` command-line tool.
@@ -212,6 +123,16 @@ Multi-mode Operation:
 - **SSE**: Server sends events, supports real-time push notifications.
 - **WebSocket**: Bidirectional persistent connection for real-time interaction.
 - **Stdio**: Standard input/output communication, suitable for integration with AI assistants.
+
+
+endpoint  | 	method          |	description
+--- |------------------| ---
+`/sse`        | Get/POST         |	Message data is transmitted in a streaming manner (Server-to-Client).
+`/messages`   | GET              |	Standard message retrieval endpoint (Polling/REST).
+`/mcp`        | GET              |	Streamable HTTP (Model Context Protocol / Long-polling transport).
+`/ws`         | GET (Upgrade)    |	Full-duplex bidirectional streaming (WebSocket connection for real-time interaction).
+`/ping`       | GET              |	Check service availability (Heartbeat).
+
 
 
 MCP protocol supports
@@ -225,28 +146,9 @@ MCP protocol supports
 ```
 
 
-### toa-mcp Integrations
+## Integrations
 
 There are multiple ways to integrate.
-
-
-**As a Docker Service**
-
-Build the `toa-mcp` service using Docker command.
-```bash
-docker run -d \
-  -p 56156:56156 \
-  --name toa \
-  -v /the/host/dir:/data \
-  toa:latest \
-  toa-mcp --transport http
-```
-
-Verify if the service is usable, visit http://localhost:56156/ping, Seeing "pong" indicates a normal startup.
-
-> [!tip]
-> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function.
-
 
 **Microservice architecture**
 
@@ -255,13 +157,14 @@ prepare `docker-compose.yml`
 # docker-compose.yml
 services:
   toa-cli:
-    image: toa:latest
-    command: ["toa", "--help"]
+    image: sunshmo/toa:latest
+    entrypoint: ["toa"]
+    command: ["--help"]
     stdin_open: true
     tty: true
   toa-mcp:
-    image: toa:latest
-    command: ["toa-mcp"]
+    image: sunshmo/toa:latest
+    entrypoint: ["toa-mcp", "--transport", "http"]
     ports:
       - "56156:56156"
 
@@ -269,7 +172,7 @@ services:
 ```
 
 Build and start service
-```
+```bash
 docker-compose up toa-cli
 docker-compose up -d toa-mcp
 ```
@@ -299,7 +202,7 @@ You can also use the docker command.
         "-i",
         "-v",
         "./path/data:/data", // resource directory mapping
-        "toa:latest",
+        "sunshmo/toa:latest",
         "toa-mcp",
         "--transport",
         "stdio"
@@ -308,17 +211,6 @@ You can also use the docker command.
   }
 }
 ```
-
-
-**Web Service**
-
-endpoint  | 	method          |	description
---- |------------------| ---
-`/sse`        | Get/POST         |	Message data is transmitted in a streaming manner (Server-to-Client).
-`/messages`   | GET              |	Standard message retrieval endpoint (Polling/REST).
-`/mcp`        | GET              |	Streamable HTTP (Model Context Protocol / Long-polling transport).
-`/ws`         | GET (Upgrade)    |	Full-duplex bidirectional streaming (WebSocket connection for real-time interaction).
-`/ping`       | GET              |	Check service availability (Heartbeat).
 
 
 **Integration with coding** If `toa-mcp` is already running, then you can call it in the program. No programming language restrictions. For example, below uses HTTP transport.
@@ -397,16 +289,102 @@ npx @modelcontextprotocol/inspector
 ```
 The accessible UI address after startup is `http://localhost:6274`. You can switch the `Transport Type` to `STDIO`, `SSE`, or `Streamable HTTP`.
 
-**`STDIO` mode**: Enter `toa-mcp` in the `command` field and click `Connect`.
+**STDIO**: Enter `toa-mcp` in the `command` field and click `Connect`.
 
-**`SSE` mode**:
-- Activate virtual environment: `source .venv/bin/activate`
+**SSE**:
 - Start service: `toa-mcp --transport http`, or `toa-mcp --transport sse`, or `toa-mcp --transport ws` can all start the web service.
 - Enter `URL`: `http://localhost:56156/sse`
 - click `Connect`
 
-**`Streamable HTTP` mode**:
-- The virtual environment is already activated and does not need to be activated again; the web service is already started.
+**Streamable HTTP**:
 - Enter `URL`: `http://localhost:56156/mcp`
 - click `Connect`
 
+
+## Docker
+
+
+**Running MCP Web Server** Using Docker to build eliminates the hassle of OCR installation. Running `toa-mcp` service in Docker.
+```bash
+docker run -d \
+  -p 56156:56156 \
+  --name toa \
+  -v /the/host/dir:/data \
+  sunshmo/toa:latest \
+  toa-mcp --transport http
+```
+
+Verify if the service is usable, visit http://localhost:56156/ping, Seeing "pong" indicates a normal startup.
+
+> [!tip]
+> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function.
+
+
+**STDIO**
+```bash
+docker run --rm -i sunshmo/toa:latest toa < your.eml
+```
+
+
+## Plugin
+
+In reality, there may be files that Toa currently does not support for conversion, or you may want to override Toa's default capabilities. In such cases, you can achieve this by using an extension plugin.
+
+You can do like this:
+1. Implement a class that inherits from BaseConverter
+1. then register the converter with Toa
+
+
+Below is one full example scenario.
+
+<details><summary>plugin example</summary>
+
+```py
+from typing import BinaryIO
+
+from toa import Toa, BaseConverter, InputInfo, OutputInfo, ConversionResult
+
+
+class MyToaConverter(BaseConverter):
+    def __init__(self) -> None:
+        super().__init__()
+
+    @property
+    def check_dependencies(self) -> bool:
+        """
+        Returns a boolean value. Returns True if there are no external dependencies;
+        otherwise, the conversion will throw an error.
+        """
+        return True
+
+    @property
+    def suffixes(self) -> list[str]:
+        """Define extension (Format: ['.toa'])"""
+        return [".toa"]
+
+    @property
+    def mime_types(self) -> list[str]:
+        return []
+
+    def convert(
+        self,
+        input_stream: BinaryIO,
+        input_info: InputInfo,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        return ConversionResult(content="Result from plugin conversion")
+
+
+toa = Toa()
+
+# register
+toa.add_converter(MyToaConverter())
+
+result = toa.convert("abc.toa")
+print(result.content)
+```
+</details>
+
+> [!note]
+> Either `suffixes` or `mime_types` must be a value that is not of type `NoneType`.
