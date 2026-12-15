@@ -333,3 +333,72 @@ def test_pdf_parse_from_seekable_stream_restores_position(toa, tmp_path):
     target.write_bytes(data)
     result = toa.convert(str(target))
     assert "HelloStreaming" in result.content
+
+
+def test_epub_minimal_book(toa):
+    pytest.importorskip("selectolax")
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "META-INF/container.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>',
+        )
+        z.writestr(
+            "OEBPS/content.opf",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="BookID" version="2.0">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<dc:title>Sample Book</dc:title><dc:creator>Tester</dc:creator>"
+            "<dc:language>en</dc:language></metadata>"
+            "<manifest>"
+            '<item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+            "</manifest>"
+            '<spine toc="ncx"><itemref idref="ch1"/></spine></package>',
+        )
+        z.writestr(
+            "OEBPS/toc.ncx",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<ncx xmlns="http://www.daisy.org/z3986/2003/ncx" version="2005-1"><head></head>'
+            "<docTitle><text>Sample Book</text></docTitle>"
+            '<navMap><navPoint id="n1" playOrder="1">'
+            "<navLabel><text>Chapter 1</text></navLabel>"
+            '<content src="chapter1.xhtml"/></navPoint></navMap></ncx>',
+        )
+        z.writestr(
+            "OEBPS/chapter1.xhtml",
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter 1</title></head>'
+            "<body><h1>Chapter One</h1><p>epub body text</p></body></html>",
+        )
+    buf.seek(0)
+
+    result = toa.convert(buf, InputInfo(extension=".epub"))
+    assert "Sample Book" in result.content
+    assert "Chapter One" in result.content
+    assert "epub body text" in result.content
+
+
+def test_pptx_text_and_table_escaped(toa):
+    pptx_module = pytest.importorskip("pptx")
+    prs = pptx_module.Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
+    textbox = slide.shapes.add_textbox(100, 100, 3000, 1000)
+    textbox.text_frame.text = "Slide <script>alert(1)</script> text"
+    table_shape = slide.shapes.add_table(2, 2, 100, 3000, 3000, 1000)
+    table_shape.table.cell(0, 0).text = "<b>cell</b>"
+    table_shape.table.cell(1, 1).text = "plain"
+
+    buf = io.BytesIO()
+    prs.save(buf)
+    buf.seek(0)
+
+    result = toa.convert(buf, InputInfo(extension=".pptx"))
+    assert "Slide" in result.content
+    assert "<script>alert(1)</script>" not in result.content
+    assert "&lt;script&gt;" in result.content
+    assert "<b>cell</b>" not in result.content

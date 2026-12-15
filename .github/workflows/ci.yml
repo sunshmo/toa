@@ -42,6 +42,6 @@ jobs:
       - name: Install dependencies
         # Extras exercised by the test-suite; heavier optional engines
         # (audio/video/OCR) are covered by importorskip-based skips.
-        run: uv sync --locked --extra mcp --extra csv --extra rss --extra excel --extra pdf
-      - name: Run tests
-        run: uv run pytest -q
+        run: uv sync --locked --extra mcp --extra csv --extra rss --extra excel --extra pdf --extra epub --extra pptx
+      - name: Run tests with coverage gate (55%, baseline ~59%)
+        run: uv run pytest -q --cov=src/toa --cov-report=term --cov-fail-under=55
