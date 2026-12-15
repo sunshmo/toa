@@ -138,12 +138,19 @@ class FTPStreamWrapper(io.RawIOBase):
         try:
             # Set starting position
             if self._position > 0:
-                self.ftp.voidcmd(f"REST {self._position}")
+                self._rest(self._position)
 
             # Download data
             self.ftp.retrbinary(f"RETR {self.path}", callback)
         except StopIteration:
-            pass
+            # Aborted mid-transfer after enough bytes: retrbinary never
+            # read the final 2xx/4xx reply, leaving the control channel
+            # desynchronized for the next command. Consume it (the peer
+            # replies once it notices the data connection closed).
+            try:
+                self.ftp.voidresp()
+            except Exception:
+                pass
         except Exception as e:
             raise FetchError(f"FTP download failed: {e}") from e
 
@@ -169,12 +176,12 @@ class FTPStreamWrapper(io.RawIOBase):
         if new_pos < 0:
             raise ValueError("Negative seek position")
 
-        # Test server support REST
+        # Test server support REST (350 reply; see _rest)
         try:
             if self.ftp is None:
                 raise RuntimeError("FTP client is not connected or initialized.")
 
-            self.ftp.voidcmd("REST 0")
+            self._rest(new_pos)
             self._position = new_pos
             # Clear buffer
             self._buffer = b""
@@ -194,15 +201,23 @@ class FTPStreamWrapper(io.RawIOBase):
     def writable(self) -> bool:
         return False
 
+    def _rest(self, position: int) -> str:
+        """Send REST and return the reply.
+
+        A successful REST is answered with 350, which ``ftplib``
+        ``voidcmd`` (2xx-only, via ``voidresp``) misclassifies as an
+        error — use ``sendcmd`` (accepts 1xx/2xx/3xx) instead.
+        """
+        if self.ftp is None:
+            raise RuntimeError("FTP client is not connected or initialized.")
+        return self.ftp.sendcmd(f"REST {position}")
+
     def seekable(self) -> bool:
         """Check if seek is supported (requires server REST support)."""
         try:
-            if self.ftp is None:
-                raise RuntimeError("FTP client is not connected or initialized.")
-
-            self.ftp.voidcmd("REST 0")
+            self._rest(0)
             return True
-        except ftplib.error_perm as e:
+        except ftplib.Error as e:
             logger.debug("FTP server does not support REST command: %s", e)
             return False
 
