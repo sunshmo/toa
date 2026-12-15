@@ -109,7 +109,14 @@ class URIHelper:
 
     @classmethod
     def _is_local_network(cls, hostname):
-        """Check if it is a local network address"""
+        """Check if a hostname/IP is not a public (globally routable) address.
+
+        Covers loopback, RFC1918 private ranges, link-local (including
+        the cloud metadata address 169.254.169.254), CGNAT and reserved
+        ranges via ``not ip.is_global``. Note: for domain names this
+        resolves DNS at check time, so it cannot fully prevent DNS
+        rebinding between check and connect.
+        """
         # Known local hostname
         if hostname in cls.LOCAL_HOSTNAMES:
             return True
@@ -117,20 +124,31 @@ class URIHelper:
         # IP address check
         try:
             ip = ipaddress.ip_address(hostname)
-            return ip.is_loopback or ip.is_private
+            return not ip.is_global
         except ValueError:
             # Domain name resolution
             try:
                 ips = socket.gethostbyname_ex(hostname)[2]
                 for ip_str in ips:
                     ip = ipaddress.ip_address(ip_str)
-                    if ip.is_loopback or ip.is_private:
+                    if not ip.is_global:
                         return True
             except Exception as e:
                 logger.debug("Host resolution failed for %s: %s", hostname, e)
                 pass
 
         return False
+
+    @classmethod
+    def is_private_network_uri(cls, uri: str) -> bool:
+        """True if *uri* is a network URI pointing at a non-public address."""
+        try:
+            parsed = urlparse(uri)
+        except Exception:
+            return False
+        if parsed.scheme not in cls.NETWORK_SCHEMES or not parsed.hostname:
+            return False
+        return cls._is_local_network(parsed.hostname)
 
     @classmethod
     def is_local(cls, uri: str) -> bool:

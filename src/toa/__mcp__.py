@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 import argparse
+import asyncio
 import contextlib
+import os
+import secrets
 import sys
 from collections.abc import AsyncIterator
+from typing import Any
 
 try:
     import uvicorn
@@ -12,7 +16,7 @@ try:
     from mcp.server.websocket import websocket_server
     from starlette.applications import Starlette
     from starlette.requests import Request
-    from starlette.responses import Response
+    from starlette.responses import JSONResponse, Response
     from starlette.routing import Mount, Route, WebSocketRoute
     from starlette.websockets import WebSocket
 except ImportError as e:
@@ -22,12 +26,70 @@ except ImportError as e:
     ) from e
 
 from toa import Toa
+from toa.utils import URIHelper
 
 _converter = Toa()
 mcp = FastMCP("toa-mcp")
 
+# Access policy for convert_to_html. Defaults permissive (trusted local
+# stdio use); main() restricts both for network transports unless the
+# corresponding --allow-* flags are given.
+_ALLOW_LOCAL_PATHS = True
+_ALLOW_PRIVATE_NETWORK = True
+
+
+async def _check_uri_allowed(uri: str) -> None:
+    """Enforce local-path / private-network policy for one tool call."""
+    if not _ALLOW_LOCAL_PATHS and URIHelper.is_local(uri):
+        raise PermissionError(
+            f"Local file access is disabled for this transport: {uri!r} "
+            "(restart with --allow-local-paths to enable)"
+        )
+    if not _ALLOW_PRIVATE_NETWORK and await asyncio.to_thread(
+        URIHelper.is_private_network_uri, uri
+    ):
+        raise PermissionError(
+            "Access to loopback/private/link-local network addresses is "
+            f"disabled for this transport: {uri!r} "
+            "(restart with --allow-private-network to enable)"
+        )
+
+
+class _TokenAuthMiddleware:
+    """ASGI middleware requiring a bearer token / x-api-key header.
+
+    ``/ping`` stays open for health checks. Applies to HTTP and
+    WebSocket scopes, so SSE/streamable HTTP/WebSocket handshakes are
+    all covered.
+    """
+
+    def __init__(self, app, token: str):
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") in ("http", "websocket") and not str(
+            scope.get("path", "")
+        ).endswith("/ping"):
+            headers = {
+                key.decode("latin-1").lower(): value.decode("latin-1")
+                for key, value in scope.get("headers", [])
+            }
+            provided = None
+            auth = headers.get("authorization", "")
+            if auth.lower().startswith("bearer "):
+                provided = auth[7:].strip()
+            if provided is None:
+                provided = headers.get("x-api-key")
+            if not provided or not secrets.compare_digest(provided, self.token):
+                response = JSONResponse({"error": "unauthorized"}, status_code=401)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
 @mcp.tool()
 async def convert_to_html(uri: str) -> str:
+    await _check_uri_allowed(uri)
     # aconvert fetches network transports natively async and runs the
     # CPU-bound converters in a worker thread, off the event loop.
     result = await _converter.aconvert(uri)
@@ -48,6 +110,9 @@ Examples:
   # web
   %(prog)s --transport http
 
+  # web with token auth (or set TOA_MCP_TOKEN)
+  %(prog)s --transport http --auth-token SECRET
+
   # stdio
   %(prog)s
             """,
@@ -56,10 +121,18 @@ Examples:
     parser.add_argument("--transport", default="stdio", choices=("http", "sse", "ws", "stdio"), help="The transport to use to run the service")
     parser.add_argument("--host", default="0.0.0.0", help="Which host to bind to - default is 0.0.0.0")
     parser.add_argument("--port", default=56156, help="Port to listen on")
+    parser.add_argument("--auth-token", default=None, help="Bearer token required by HTTP/SSE/WS transports (or set TOA_MCP_TOKEN); /ping stays open")
+    parser.add_argument("--allow-local-paths", action="store_true", help="Allow converting local file paths over network transports (default: denied)")
+    parser.add_argument("--allow-private-network", action="store_true", help="Allow converting loopback/private/link-local network URIs over network transports (default: denied)")
 
     args = parser.parse_args()
 
     if str(args.transport).lower() in ("http", "sse", "ws"):
+        global _ALLOW_LOCAL_PATHS, _ALLOW_PRIVATE_NETWORK
+        _ALLOW_LOCAL_PATHS = args.allow_local_paths
+        _ALLOW_PRIVATE_NETWORK = args.allow_private_network
+        auth_token = args.auth_token or os.environ.get("TOA_MCP_TOKEN") or None
+
         mcp_server = mcp._mcp_server
 
         sse = SseServerTransport("/messages/")
@@ -100,11 +173,13 @@ Examples:
                 print(f"   - Message endpoint: {origin}/messages/", file=sys.stderr)
                 print(f"   - SSE endpoint: {origin}/sse", file=sys.stderr)
                 print(f"   - WebSocket endpoint: {origin}/ws", file=sys.stderr)
+                if auth_token:
+                    print("   - Auth: bearer token required (except /ping)", file=sys.stderr)
                 print(f"{'':=^60}", file=sys.stderr)
                 yield
                 print("MCP Server is closing...", file=sys.stderr)
 
-        app = Starlette(
+        app: Any = Starlette(
             routes=[
                 Route("/sse", endpoint=handle_sse, methods=["GET", "POST"]),
                 Mount("/messages/", app=sse.handle_post_message),
@@ -118,6 +193,8 @@ Examples:
             ],
             lifespan=lifespan,
         )
+        if auth_token:
+            app = _TokenAuthMiddleware(app, auth_token)
 
         uvicorn.run(app, host=args.host, port=args.port)
     else:

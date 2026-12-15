@@ -7,6 +7,7 @@ services:
     tty: true
   toa-mcp:
     image: sunshmo/toa:latest
-    entrypoint: ["toa-mcp", "--transport", "http"]
+    # --allow-local-paths: trusted local stack; add --auth-token / TOA_MCP_TOKEN before exposing this port.
+    entrypoint: ["toa-mcp", "--transport", "http", "--allow-local-paths"]
     ports:
       - "56156:56156"

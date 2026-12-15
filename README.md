@@ -134,7 +134,7 @@ asyncio.run(main())
 > - Formats whose content *is* HTML (`.html`, EPUB chapters, the HTML part of emails) are passed through as HTML by design. If you render converted output in a browser for other users, sanitize it first (e.g. in a sandboxed iframe) — Toa does not strip active content from those formats.
 > - Errors raise `toa.ToaError` subclasses (`FetchError` for HTTP/FTP failures, `ConversionFailedError`, `ConverterNotFoundError`, `StreamDetectionError`), so a single `except ToaError` catches library failures.
 > - Limit input size with `Toa(max_bytes=10_000_000)` or `--max-bytes`; oversized inputs raise `InputTooLargeError` instead of being loaded into memory.
-> - The `toa-mcp` HTTP transports bind `0.0.0.0` without authentication, and `convert_to_html` accepts local paths and arbitrary URLs. Only expose it on trusted networks (bind `--host 127.0.0.1` or put it behind an authenticated reverse proxy), never directly on the public internet.
+> - The `toa-mcp` HTTP transports bind `0.0.0.0`. Network transports now deny local file paths and loopback/private/link-local network URIs by default (re-enable with `--allow-local-paths` / `--allow-private-network`, e.g. for trusted Docker volume setups), and support bearer-token auth via `--auth-token` or the `TOA_MCP_TOKEN` environment variable (`Authorization: Bearer <token>` or `x-api-key` header; `/ping` stays open). The stdio transport is unaffected. Even with these controls, only expose `toa-mcp` on trusted networks — it is not an authenticated multi-tenant service.
 
 
 ## toa-mcp
@@ -187,7 +187,7 @@ services:
     tty: true
   toa-mcp:
     image: sunshmo/toa:latest
-    entrypoint: ["toa-mcp", "--transport", "http"]
+    entrypoint: ["toa-mcp", "--transport", "http", "--allow-local-paths"]
     ports:
       - "56156:56156"
 
@@ -334,13 +334,13 @@ docker run -d \
   --name toa \
   -v /the/host/dir:/data \
   sunshmo/toa:latest \
-  toa-mcp --transport http
+  toa-mcp --transport http --allow-local-paths
 ```
 
 Verify if the service is usable, visit http://localhost:56156/ping, Seeing "pong" indicates a normal startup.
 
 > [!tip]
-> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function.
+> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function. Network transports deny local paths by default, hence `--allow-local-paths` above; add `--auth-token` (or the `TOA_MCP_TOKEN` env var) before exposing the port beyond your machine.
 
 
 **STDIO**
