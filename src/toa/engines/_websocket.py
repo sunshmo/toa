@@ -7,6 +7,8 @@ import threading
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
+from .._error import FetchError
+
 logger = logging.getLogger(__name__)
 
 
@@ -263,6 +265,51 @@ class WebSocketStreamWrapper(io.RawIOBase):
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
+
+
+async def aget_ws_bytes(uri: str, **kwargs) -> bytes:
+    """Receive a whole WebSocket payload natively in async code.
+
+    Protocol-compatible with :class:`WebSocketStreamWrapper`: an
+    optional ``init_message`` is sent first, reception ends on the
+    ``b"__END__"`` marker or connection close, and ``timeout`` bounds
+    the whole exchange.
+    """
+    timeout = kwargs.get("timeout", 30)
+    subprotocols = kwargs.get("subprotocols")
+
+    chunks: list[bytes] = []
+    try:
+        async with websockets.connect(
+            uri,
+            subprotocols=subprotocols,
+            close_timeout=5,
+            open_timeout=min(timeout, 10),
+        ) as ws:
+            init_message = kwargs.get("init_message")
+            if init_message:
+                if isinstance(init_message, dict):
+                    import json
+
+                    init_message = json.dumps(init_message)
+                await ws.send(init_message)
+
+            async with asyncio.timeout(timeout):
+                while True:
+                    try:
+                        message = await ws.recv()
+                    except ConnectionClosed:
+                        break
+                    if isinstance(message, str):
+                        message = message.encode("utf-8")
+                    if message == b"__END__":
+                        break
+                    chunks.append(message)
+    except TimeoutError as e:
+        raise ConnectionError(f"WebSocket receive timed out: {uri}") from e
+    except WebSocketException as e:
+        raise FetchError(f"WebSocket request failed: {uri}: {e}") from e
+    return b"".join(chunks)
 
 
 """

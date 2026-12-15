@@ -1,6 +1,7 @@
 """Regression tests for Toa core dispatch and stream handling."""
 
 import base64
+import contextlib
 import io
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -323,6 +324,40 @@ def test_uri_classification():
     assert not URIHelper.is_local("# just a heading with / slash")
 
 
+@contextlib.contextmanager
+def _ws_server(handler):
+    """Run a websockets server on an ephemeral port in a thread."""
+    import asyncio
+
+    from websockets.asyncio.server import serve
+
+    loop = asyncio.new_event_loop()
+    holder: dict = {}
+
+    def run_server():
+        asyncio.set_event_loop(loop)
+
+        async def start():
+            holder["server"] = await serve(handler, "127.0.0.1", 0)
+
+        loop.run_until_complete(start())
+        loop.run_forever()
+
+    thread = threading.Thread(target=run_server, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if "server" in holder:
+            break
+        threading.Event().wait(0.05)
+    assert "server" in holder, "websocket test server did not start"
+    port = holder["server"].sockets[0].getsockname()[1]
+    try:
+        yield f"ws://127.0.0.1:{port}/"
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+
+
 def test_websocket_real_server_slow_chunks_not_truncated():
     """Chunks arriving after >1s idle gaps must not truncate the stream."""
     pytest.importorskip("websockets")
@@ -368,3 +403,81 @@ def test_websocket_real_server_slow_chunks_not_truncated():
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=5)
+
+
+# ---------------------------------------------------------------------------
+# aconvert (native async API)
+# ---------------------------------------------------------------------------
+
+
+def test_aconvert_string_binary_and_gather(toa):
+    import asyncio
+
+    async def run():
+        single = await toa.aconvert("# Async")
+        binary = await toa.aconvert(
+            io.BytesIO(b"# Bin"),
+            InputInfo(extension=".md"),
+            output_info=OutputInfo(wrapper="default"),
+        )
+        pair = await asyncio.gather(toa.aconvert("one"), toa.aconvert("# two"))
+        return single, binary, pair
+
+    single, binary, pair = asyncio.run(run())
+    assert "<h1>Async</h1>" in single.content
+    assert binary.content.startswith("<!DOCTYPE html>")
+    assert "<p>one</p>" in pair[0].content
+    assert "<h1>two</h1>" in pair[1].content
+
+
+def test_aconvert_http_and_redirect(toa, http_base):
+    import asyncio
+
+    async def run():
+        direct = await toa.aconvert(f"{http_base}/doc.md")
+        redirected = await toa.aconvert(f"{http_base}/redirect")
+        return direct, redirected
+
+    direct, redirected = asyncio.run(run())
+    assert "<h1>From HTTP</h1>" in direct.content
+    assert "<h1>From HTTP</h1>" in redirected.content
+
+
+def test_aconvert_http_404_raises_fetch_error(toa, http_base):
+    import asyncio
+
+    with pytest.raises(FetchError):
+        asyncio.run(toa.aconvert(f"{http_base}/missing"))
+
+
+def test_aconvert_ftp_fake_transport(toa, monkeypatch):
+    import asyncio
+
+    FakeTransport.payload = b"# Via FTP async"
+    monkeypatch.setattr("toa._toa.FTPStreamWrapper", FakeTransport)
+    result = asyncio.run(
+        toa.aconvert(
+            "ftp://example.invalid/readme.md", InputInfo(extension=".md")
+        )
+    )
+    assert "<h1>Via FTP async</h1>" in result.content
+
+
+def test_aconvert_ws_real_server():
+    pytest.importorskip("websockets")
+    import asyncio
+
+    async def handler(ws):
+        await ws.recv()  # init message
+        await ws.send(b"# Async WS")
+        await asyncio.sleep(1.2)
+        await ws.send(b"\n\nstreamed body")
+        await ws.send(b"__END__")
+        await ws.close()
+
+    with _ws_server(handler) as uri:
+        result = asyncio.run(
+            Toa().aconvert_ws_stream(uri, InputInfo(extension=".md"))
+        )
+    assert "<h1>Async WS</h1>" in result.content
+    assert "streamed body" in result.content

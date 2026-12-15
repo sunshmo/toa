@@ -30,6 +30,28 @@ def get_http_stream(uri: str, **kwargs) -> httpx.Response:
         client.close()
 
 
+async def aget_http_stream(uri: str, **kwargs) -> httpx.Response:
+    """Async variant of :func:`get_http_stream`; response is already read."""
+    timeout = kwargs.get("timeout", 30)
+    headers = kwargs.get("headers", {})
+    follow_redirects = kwargs.get("follow_redirects", True)
+
+    client = httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects)
+    try:
+        response = await client.get(uri, headers=headers)
+        response.raise_for_status()
+        await response.aread()
+        return response
+    except httpx.HTTPStatusError as e:
+        raise FetchError(f"HTTP error {e.response.status_code}: {e}") from e
+    except httpx.TimeoutException as e:
+        raise FetchError(f"Request timeout: {e}") from e
+    except Exception as e:
+        raise FetchError(f"Request error: {e}") from e
+    finally:
+        await client.aclose()
+
+
 def get_response_stream_info(
     response: httpx.Response, excepted_stream_info: InputInfo | None
 ) -> "InputInfo":

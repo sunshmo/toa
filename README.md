@@ -114,6 +114,20 @@ result = toa.convert('md.md')
 print(result.content)  # <p>md.md</p>
 ```
 
+Async usage (HTTP/WebSocket are fetched natively async; conversion itself runs in a worker thread):
+
+```py
+import asyncio
+from toa import Toa
+
+async def main():
+    toa = Toa()
+    result = await toa.aconvert('https://example.com/doc.md')
+    print(result.content)
+
+asyncio.run(main())
+```
+
 > [!warning]
 > **Security notes**
 > - Data taken from documents (JSON keys/values, spreadsheet cells, feed titles, email headers, ...) is HTML-escaped before it reaches the output, and raw HTML embedded in Markdown/txt is escaped by default (see `--allow-raw-html` above).

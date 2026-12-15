@@ -17,6 +17,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "html_converter": "._html",
     "render_markdown": "._html",
     "get_http_stream": "._http",
+    "aget_http_stream": "._http",
     "get_response_stream_info": "._http",
     "MSGParser": "._msg",
     "OcrEngine": "._ocr",
@@ -25,6 +26,7 @@ _LAZY_IMPORTS: dict[str, str] = {
     "VoskRecognise": "._vosk",
     "SpeechText": "._vosk",
     "WebSocketStreamWrapper": "._websocket",
+    "aget_ws_bytes": "._websocket",
     "XMLToHTMLHandler": "._xml",
 }
 
@@ -37,6 +39,7 @@ __all__ = [
     "html_converter",
     "render_markdown",
     "get_http_stream",
+    "aget_http_stream",
     "get_response_stream_info",
     "MSGParser",
     "OcrEngine",
@@ -45,6 +48,7 @@ __all__ = [
     "VoskRecognise",
     "SpeechText",
     "WebSocketStreamWrapper",
+    "aget_ws_bytes",
     "XMLToHTMLHandler",
 ]
 

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 from pathlib import Path
@@ -30,6 +31,8 @@ from .converters import (
 from .engines import (
     FTPStreamWrapper,
     WebSocketStreamWrapper,
+    aget_http_stream,
+    aget_ws_bytes,
     get_http_stream,
     get_response_stream_info,
 )
@@ -191,6 +194,131 @@ class Toa:
             )
 
         raise UnsupportedError(f"Unsupported file type: {input_path}")
+
+    async def aconvert(
+        self,
+        input_path: str | Path | BinaryIO,
+        input_info: InputInfo | None = None,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        """Async variant of :meth:`convert`.
+
+        HTTP and WebSocket payloads are fetched natively async. Local
+        files, plain strings, data URIs, FTP (no async stdlib client)
+        and the CPU-bound converters run in a worker thread, so the
+        event loop is never blocked by conversion work.
+        """
+        if isinstance(input_path, str):
+            if URIHelper.is_http(input_path):
+                return await self.aconvert_http_stream(
+                    input_path, input_info, output_info, **kwargs
+                )
+
+            if URIHelper.is_ws(input_path):
+                return await self.aconvert_ws_stream(
+                    input_path, input_info, output_info, **kwargs
+                )
+
+            if URIHelper.is_ftp(input_path):
+                return await asyncio.to_thread(
+                    self.convert_ftp_stream,
+                    input_path,
+                    input_info,
+                    output_info,
+                    **kwargs,
+                )
+
+        return await asyncio.to_thread(
+            self.convert, input_path, input_info, output_info, **kwargs
+        )
+
+    async def aconvert_http_stream(
+        self,
+        uri: str,
+        input_info: InputInfo | None,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        """Fetch an HTTP(S) URI asynchronously and convert its payload."""
+        transport_kwargs, converter_kwargs = self._split_transport_kwargs(
+            dict(kwargs), ("timeout", "headers", "follow_redirects")
+        )
+        response = None
+        try:
+            response = await aget_http_stream(uri, **transport_kwargs)
+            resolved_info = get_response_stream_info(response, input_info)
+            stream = io.BytesIO(response.content)
+
+            def _convert() -> ConversionResult:
+                info = resolved_info
+                if info.is_empty:
+                    info = StreamDetector.ensure_stream_info(stream, None)
+                    stream.seek(0)
+                return self.convert_stream(
+                    stream, info, output_info, **converter_kwargs
+                )
+
+            return await asyncio.to_thread(_convert)
+        except FetchError:
+            raise
+        except Exception as e:
+            raise ConversionFailedError(f"Failed to fetch stream: {e}") from e
+        finally:
+            if response is not None:
+                await response.aclose()
+
+    async def aconvert_ws_stream(
+        self,
+        uri: str,
+        input_info: InputInfo | None,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        """Receive a WebSocket payload asynchronously and convert it."""
+        import json
+
+        transport_kwargs, converter_kwargs = self._split_transport_kwargs(
+            dict(kwargs), ("timeout", "subprotocols", "init_message")
+        )
+        data = await aget_ws_bytes(
+            uri,
+            **{
+                "init_message": json.dumps({"toa": "toa"}),
+                **transport_kwargs,
+            },
+        )
+        return await self._aconvert_bytes(
+            data, input_info, output_info, **converter_kwargs
+        )
+
+    async def _aconvert_bytes(
+        self,
+        data: bytes,
+        input_info: InputInfo | None,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        stream = io.BytesIO(data)
+
+        def _convert() -> ConversionResult:
+            info = StreamDetector.ensure_stream_info(stream, input_info)
+            stream.seek(0)
+            return self.convert_stream(stream, info, output_info, **kwargs)
+
+        return await asyncio.to_thread(_convert)
+
+    async def aconvert_stdin_stream(
+        self,
+        stream: BinaryIO,
+        input_info: InputInfo | None,
+        output_info: OutputInfo | None = None,
+        **kwargs,
+    ) -> ConversionResult:
+        """Async variant of :meth:`convert_stdin_stream` (runs in a thread)."""
+        return await asyncio.to_thread(
+            self.convert_stdin_stream, stream, input_info, output_info, **kwargs
+        )
 
     @staticmethod
     def _drain_stream(stream: BinaryIO, chunk_size: int = 8192) -> io.BytesIO:

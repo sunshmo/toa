@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import asyncio
 import contextlib
 import sys
 from collections.abc import AsyncIterator
@@ -29,9 +28,9 @@ mcp = FastMCP("toa-mcp")
 
 @mcp.tool()
 async def convert_to_html(uri: str) -> str:
-    # Conversion is synchronous and CPU/IO blocking; keep it off the
-    # event loop so concurrent MCP clients are not stalled by one call.
-    result = await asyncio.to_thread(_converter.convert, uri)
+    # aconvert fetches network transports natively async and runs the
+    # CPU-bound converters in a worker thread, off the event loop.
+    result = await _converter.aconvert(uri)
     return result.content
 
 @mcp.tool()
