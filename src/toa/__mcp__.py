@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import contextlib
+import importlib.util
 import os
 import secrets
 import sys
@@ -20,10 +21,18 @@ try:
     from starlette.routing import Mount, Route, WebSocketRoute
     from starlette.websockets import WebSocket
 except ImportError as e:
-    raise SystemExit(
-        "toa-mcp requires the 'mcp' extra dependencies. "
-        "Install them with: pip install 'toa[mcp]'"
-    ) from e
+    # Only claim "missing extra" when a top-level package really is
+    # absent; otherwise surface the real failure (e.g. an incompatible
+    # dependency version whose submodule moved).
+    if any(
+        importlib.util.find_spec(name) is None
+        for name in ("mcp", "uvicorn", "starlette")
+    ):
+        raise SystemExit(
+            "toa-mcp requires the 'mcp' extra dependencies. "
+            "Install them with: pip install 'toa[mcp]'"
+        ) from e
+    raise
 
 from toa import Toa
 from toa.utils import URIHelper

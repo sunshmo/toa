@@ -30,7 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.27.2", "uvicorn>=0.30", "starlette>=0.37"]
+mcp = ["mcp>=1.27.2,<2", "uvicorn>=0.30,<1", "starlette>=0.37,<1"]
 csv = ["pandas"]
 docx = ["mammoth"]
 epub = ["selectolax"]
@@ -43,9 +43,9 @@ audio = ["vosk"]
 video = ["opencv-python"]
 
 lite = [
-    "mcp>=1.27.2",
-    "uvicorn>=0.30",
-    "starlette>=0.37",
+    "mcp>=1.27.2,<2",
+    "uvicorn>=0.30,<1",
+    "starlette>=0.37,<1",
     "pandas",
     "mammoth",
     "selectolax",
@@ -59,9 +59,9 @@ lite = [
 ]
 
 all = [
-    "mcp>=1.27.2",
-    "uvicorn>=0.30",
-    "starlette>=0.37",
+    "mcp>=1.27.2,<2",
+    "uvicorn>=0.30,<1",
+    "starlette>=0.37,<1",
     "pandas",
     "mammoth",
     "selectolax",
