@@ -20,3 +20,7 @@ class FetchError(ToaError):
 
 class StreamDetectionError(ToaError):
     """The type/encoding of a stream could not be determined."""
+
+
+class InputTooLargeError(ToaError):
+    """The input exceeds the configured ``max_bytes`` limit."""

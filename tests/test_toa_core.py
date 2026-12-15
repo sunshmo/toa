@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from toa import FetchError, InputInfo, OutputInfo, Toa, ToaError
+from toa import FetchError, InputInfo, InputTooLargeError, OutputInfo, Toa, ToaError
 from toa._error import ConversionFailedError
 from toa.utils import URIHelper, looks_like_path
 
@@ -481,3 +481,70 @@ def test_aconvert_ws_real_server():
         )
     assert "<h1>Async WS</h1>" in result.content
     assert "streamed body" in result.content
+
+
+# ---------------------------------------------------------------------------
+# max_bytes input size limit
+# ---------------------------------------------------------------------------
+
+
+def test_max_bytes_rejects_oversized_binary_stream():
+    with pytest.raises(InputTooLargeError):
+        Toa(max_bytes=5).convert(
+            io.BytesIO(b"#123456"), InputInfo(extension=".md")
+        )
+
+
+def test_max_bytes_allows_at_limit():
+    result = Toa(max_bytes=6).convert(
+        io.BytesIO(b"# 1234"), InputInfo(extension=".md")
+    )
+    assert "<h1>1234</h1>" in result.content
+
+
+def test_max_bytes_rejects_non_seekable_stream_early():
+    with pytest.raises(InputTooLargeError):
+        Toa(max_bytes=5).convert(
+            NonSeekable(b"x" * 100), InputInfo(extension=".md")
+        )
+
+
+def test_max_bytes_rejects_oversized_local_file(tmp_path):
+    target = tmp_path / "big.md"
+    target.write_text("# " + "x" * 100, encoding="utf-8")
+    with pytest.raises(InputTooLargeError):
+        Toa(max_bytes=10).convert(str(target))
+
+
+def test_max_bytes_rejects_oversized_http_body(http_base):
+    with pytest.raises(InputTooLargeError):
+        Toa(max_bytes=5).convert(f"{http_base}/doc.md")
+
+
+def test_max_bytes_async_ws_rejected():
+    pytest.importorskip("websockets")
+    import asyncio
+
+    async def handler(ws):
+        await ws.recv()
+        await ws.send(b"# " + b"x" * 50)
+        await ws.send(b"__END__")
+        await ws.close()
+
+    with _ws_server(handler) as uri:
+        with pytest.raises(InputTooLargeError):
+            asyncio.run(
+                Toa(max_bytes=5).aconvert_ws_stream(
+                    uri, InputInfo(extension=".md")
+                )
+            )
+
+
+def test_max_bytes_negative_rejected():
+    with pytest.raises(ValueError):
+        Toa(max_bytes=-1)
+
+
+def test_max_bytes_unlimited_by_default():
+    result = Toa().convert(io.BytesIO(b"# " + b"x" * 1000), InputInfo(extension=".md"))
+    assert "x" in result.content

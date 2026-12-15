@@ -3,6 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from ._error import ToaError
 from ._toa import Toa
 from .utils import InputInfo, OutputInfo
 
@@ -37,6 +38,7 @@ Examples:
     input_group.add_argument("-m", "--mime-type", help="MIME type of the input file (e.g., application/pdf, audio/mpeg). If the `--extension` is already specified, the MIME type does not need to be specified.")
     input_group.add_argument("--is-text", action="store_true", help="The file is a text file")
     input_group.add_argument("--encoding", help="Only text files are supported, character set for non-text files is meaningless (default: utf-8)")
+    input_group.add_argument("--max-bytes", type=int, default=None, metavar="N", help="Reject inputs larger than N bytes")
     # output options
     output_group = parser.add_argument_group(title="Output options")
     output_group.add_argument("-o", "--output", help="Output file (default: stdout)")
@@ -51,7 +53,7 @@ Examples:
 
     args = parser.parse_args()
 
-    toa = Toa()
+    toa = Toa(max_bytes=args.max_bytes)
 
     if args.list_converters:
         for item in list(toa.list_converters()):
@@ -84,20 +86,24 @@ Examples:
 
     extra_kwargs = {"escape_html": False} if args.allow_raw_html else {}
 
-    if args.file is None or args.file == "-":
-        result = toa.convert_stdin_stream(
-            sys.stdin.buffer,
-            input_info=input_info if input_info and not input_info.is_empty else None,
-            output_info=output_info,
-            **extra_kwargs,
-        )
-    else:
-        result = toa.convert(
-            args.file,
-            input_info=input_info if input_info and not input_info.is_empty else None,
-            output_info=output_info,
-            **extra_kwargs,
-        )
+    try:
+        if args.file is None or args.file == "-":
+            result = toa.convert_stdin_stream(
+                sys.stdin.buffer,
+                input_info=input_info if input_info and not input_info.is_empty else None,
+                output_info=output_info,
+                **extra_kwargs,
+            )
+        else:
+            result = toa.convert(
+                args.file,
+                input_info=input_info if input_info and not input_info.is_empty else None,
+                output_info=output_info,
+                **extra_kwargs,
+            )
+    except (ToaError, FileNotFoundError) as e:
+        print(f"toa: error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if args.output:
         Path(args.output).write_text(result.content, encoding=args.encoding or "utf-8")

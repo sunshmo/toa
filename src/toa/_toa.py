@@ -9,6 +9,7 @@ from ._error import (
     ConversionFailedError,
     ConverterNotFoundError,
     FetchError,
+    InputTooLargeError,
     UnsupportedError,
 )
 from .converters import (
@@ -51,10 +52,25 @@ logger = logging.getLogger(__name__)
 class Toa:
     """Convert documents (txt, markdown, pdf, etc.) to HTML"""
 
-    def __init__(self) -> None:
+    def __init__(self, max_bytes: int | None = None) -> None:
+        """
+        Args:
+            max_bytes: Optional input size limit in bytes. Inputs larger
+                than this raise :class:`InputTooLargeError` instead of
+                being loaded into memory. ``None`` (default) is unlimited.
+        """
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError("max_bytes must be >= 0 or None")
+        self.max_bytes = max_bytes
         self._converters: list[BaseConverter] = []
 
         self.enable_builtins()
+
+    def _check_size(self, size: int) -> None:
+        if self.max_bytes is not None and size > self.max_bytes:
+            raise InputTooLargeError(
+                f"Input size {size} bytes exceeds limit of {self.max_bytes} bytes"
+            )
 
     def enable_builtins(self):
         self.add_converter(TextConverter())
@@ -183,7 +199,7 @@ class Toa:
             except Exception:
                 seekable = False
             if not seekable:
-                input_path = self._drain_stream(input_path)
+                input_path = self._drain_stream(input_path, max_bytes=self.max_bytes)
             return self.convert_stream(
                 input_path,
                 input_info=StreamDetector.ensure_stream_info(
@@ -247,6 +263,7 @@ class Toa:
         response = None
         try:
             response = await aget_http_stream(uri, **transport_kwargs)
+            self._check_size(len(response.content))
             resolved_info = get_response_stream_info(response, input_info)
             stream = io.BytesIO(response.content)
 
@@ -260,7 +277,7 @@ class Toa:
                 )
 
             return await asyncio.to_thread(_convert)
-        except FetchError:
+        except (FetchError, InputTooLargeError):
             raise
         except Exception as e:
             raise ConversionFailedError(f"Failed to fetch stream: {e}") from e
@@ -299,6 +316,7 @@ class Toa:
         output_info: OutputInfo | None = None,
         **kwargs,
     ) -> ConversionResult:
+        self._check_size(len(data))
         stream = io.BytesIO(data)
 
         def _convert() -> ConversionResult:
@@ -321,14 +339,24 @@ class Toa:
         )
 
     @staticmethod
-    def _drain_stream(stream: BinaryIO, chunk_size: int = 8192) -> io.BytesIO:
-        """Read a (possibly non-seekable) stream to EOF into a seekable buffer."""
+    def _drain_stream(
+        stream: BinaryIO, chunk_size: int = 8192, max_bytes: int | None = None
+    ) -> io.BytesIO:
+        """Read a (possibly non-seekable) stream to EOF into a seekable buffer.
+
+        Aborts with :class:`InputTooLargeError` as soon as ``max_bytes``
+        is exceeded, so an oversized stream is not fully buffered.
+        """
         buffer = io.BytesIO()
         while True:
             chunk = stream.read(chunk_size)
             if not chunk:
                 break
             buffer.write(chunk)
+            if max_bytes is not None and buffer.tell() > max_bytes:
+                raise InputTooLargeError(
+                    f"Input exceeds limit of {max_bytes} bytes"
+                )
         buffer.seek(0)
         return buffer
 
@@ -360,6 +388,8 @@ class Toa:
             if hasattr(response, "iter_bytes"):
                 for chunk in response.iter_bytes(chunk_size=65536):
                     stream.write(chunk)
+                    # Abort early instead of buffering an oversized body.
+                    self._check_size(stream.tell())
 
             stream.seek(0)
             if resolved_info.is_empty:
@@ -368,7 +398,7 @@ class Toa:
             return self.convert_stream(
                 stream, resolved_info, output_info, **converter_kwargs
             )
-        except FetchError:
+        except (FetchError, InputTooLargeError):
             raise
         except Exception as e:
             raise ConversionFailedError(f"Failed to fetch stream: {e}") from e
@@ -398,7 +428,7 @@ class Toa:
                 **transport_kwargs,
             },
         ) as ws:
-            buffer = self._drain_stream(ws)
+            buffer = self._drain_stream(ws, max_bytes=self.max_bytes)
 
         return self.convert_stream(
             buffer,
@@ -421,7 +451,7 @@ class Toa:
             dict(kwargs), ("timeout", "username", "password", "passive")
         )
         with FTPStreamWrapper(uri, **transport_kwargs) as ftp_stream:
-            buffer = self._drain_stream(ftp_stream)
+            buffer = self._drain_stream(ftp_stream, max_bytes=self.max_bytes)
 
         return self.convert_stream(
             buffer,
@@ -511,7 +541,7 @@ class Toa:
         except Exception:
             seekable = False
         if not seekable:
-            stream = self._drain_stream(stream)
+            stream = self._drain_stream(stream, max_bytes=self.max_bytes)
             input_info = StreamDetector.ensure_stream_info(stream, input_info)
 
         if input_info is None:
@@ -547,7 +577,19 @@ class Toa:
         except Exception:
             seekable = False
         if not seekable:
-            stream = self._drain_stream(stream)
+            stream = self._drain_stream(stream, max_bytes=self.max_bytes)
+        elif self.max_bytes is not None:
+            # Seekable input: measure remaining bytes without reading them.
+            try:
+                pos = stream.tell()
+                stream.seek(0, io.SEEK_END)
+                size = stream.tell() - pos
+                stream.seek(pos)
+                self._check_size(size)
+            except InputTooLargeError:
+                raise
+            except Exception:
+                pass  # Size unknown; proceed without the guard.
 
         # Find the corresponding converter based on the inferred information.
         converters = self.get_converters(input_info)
