@@ -7,8 +7,7 @@ on:
 permissions:
   contents: read
 
-# Note: uv.lock is gitignored in this repository, so jobs resolve
-# dependencies with plain `uv sync` rather than `uv sync --locked`.
+# uv.lock is tracked, so jobs install reproducibly with --locked.
 
 jobs:
   lint:
@@ -21,7 +20,7 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
       - name: Ruff
         run: uv run ruff check src tests
       - name: mypy
@@ -43,6 +42,6 @@ jobs:
       - name: Install dependencies
         # Extras exercised by the test-suite; heavier optional engines
         # (audio/video/OCR) are covered by importorskip-based skips.
-        run: uv sync --extra mcp --extra csv --extra rss --extra excel
+        run: uv sync --locked --extra mcp --extra csv --extra rss --extra excel
       - name: Run tests
         run: uv run pytest -q
