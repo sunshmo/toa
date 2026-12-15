@@ -349,6 +349,19 @@ docker run --rm -i sunshmo/toa:latest toa < your.eml
 ```
 
 
+## Release
+
+Releases are published by pushing a version tag:
+
+```bash
+# 1. bump __version__ in src/toa/__version__.py, then `uv lock`
+# 2. commit, then tag (the tag must match __version__)
+git tag -a v0.2.1 -m "toa 0.2.1"
+git push origin main v0.2.1
+```
+
+The `Publish to PyPI` workflow then runs the test suite, builds the sdist/wheel, and publishes via PyPI Trusted Publishing (OIDC, no stored API token). One-time setup: on PyPI, register this repository's `publish.yml` workflow and the `pypi` GitHub environment as a trusted publisher for the `toa` project (PyPI: project settings → "Pending publishers" before the first release).
+
 ## Plugin
 
 In reality, there may be files that Toa currently does not support for conversion, or you may want to override Toa's default capabilities. In such cases, you can achieve this by using an extension plugin.

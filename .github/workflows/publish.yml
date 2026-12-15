@@ -1,0 +1,51 @@
+name: Publish to PyPI
+
+# Triggered by pushing a version tag, e.g. `git tag -a v0.2.1 -m ... && git push origin v0.2.1`.
+# Uses PyPI Trusted Publishing (OIDC): no API token secret is stored in
+# this repository. One-time setup on PyPI: create the project (or a
+# "pending publisher") for this repo/workflow/environment if prompted.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/toa/
+    permissions:
+      id-token: write  # required for Trusted Publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Verify tag matches package version
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/toa/__version__.py)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match __version__ $version" >&2
+            exit 1
+          fi
+
+      - name: Install (locked) and test
+        run: |
+          uv sync --locked --extra mcp --extra csv --extra rss --extra excel --extra pdf
+          uv run pytest -q
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
