@@ -402,3 +402,27 @@ def test_pptx_text_and_table_escaped(toa):
     assert "<script>alert(1)</script>" not in result.content
     assert "&lt;script&gt;" in result.content
     assert "<b>cell</b>" not in result.content
+
+
+def test_xls_fixture_escapes_and_formats_numbers(toa):
+    # tests/fixtures/sample.xls was generated once with xlwt (sheet
+    # "Data <Sheet>", header + script cell + 42.0 + blank row + 3.5)
+    # and committed so CI needs only xlrd (the [excel] extra) to read it.
+    from pathlib import Path
+
+    from toa.converters._xls import XlsConverter
+
+    if not XlsConverter().check_dependencies:
+        pytest.skip("xlrd not available")
+
+    fixture = Path(__file__).parent / "fixtures" / "sample.xls"
+    result = toa.convert(str(fixture))
+
+    assert "Data &lt;Sheet&gt;" in result.content
+    assert "&lt;b&gt;Name&lt;/b&gt;" in result.content
+    assert "<script>alert(1)</script>" not in result.content
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.content
+    # Integral floats render without the trailing .0; fractions keep theirs.
+    assert "<td>42</td>" in result.content
+    assert "42.0" not in result.content
+    assert "<td>3.5</td>" in result.content
