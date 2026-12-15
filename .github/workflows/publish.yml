@@ -40,7 +40,7 @@ jobs:
       - name: Install (locked) and test
         run: |
           uv sync --locked --extra mcp --extra csv --extra rss --extra excel --extra pdf --extra epub --extra pptx --extra outlook
-          uv run pytest -q --cov=src/toa --cov-report=term --cov-fail-under=66
+          uv run pytest -q --cov=src/toa --cov-report=term --cov-fail-under=68
 
       - name: Build sdist and wheel
         run: uv build
