@@ -43,5 +43,5 @@ jobs:
         # Extras exercised by the test-suite; heavier optional engines
         # (audio/video/OCR) are covered by importorskip-based skips.
         run: uv sync --locked --extra mcp --extra csv --extra rss --extra excel --extra pdf --extra epub --extra pptx --extra outlook
-      - name: Run tests with coverage gate (64%, baseline ~68%)
-        run: uv run pytest -q --cov=src/toa --cov-report=term --cov-fail-under=64
+      - name: Run tests with coverage gate (66%, baseline ~69%)
+        run: uv run pytest -q --cov=src/toa --cov-report=term --cov-fail-under=66
