@@ -102,12 +102,12 @@ class MSGParser:
         "to": "0076",  # Primary recipient
         "cc": "0077",  # CC
         "bcc": "0078",  # BCC
-        "date": "0037",  # Send date
-        "received_date": "007D",  # Receive date
+        "date": "0039",  # Client submit time (PT_SYSTIME)
+        "received_date": "0E06",  # Message delivery time (PT_SYSTIME)
         "importance": "0017",  # Importance
         "priority": "0026",  # Priority
         "body_text": "1000",  # Plain text body
-        "body_html": "0809",  # HTML body
+        "body_html": "1013",  # HTML body (PT_BINARY)
         "body_rtf": "1009",  # RTF body
         "conversation_topic": "0070",  # Conversation topic
         "message_class": "001A",  # Message class
@@ -131,7 +131,7 @@ class MSGParser:
         self.ole = None
         self._attachments = None
         self._recipients = None
-        self._properties: dict[str, Any] = {}
+        self._properties: dict[tuple[str, int], Any] = {}
 
         # Process static resource files other than HTML and return the processed resource address. Parameters are file data, filename.
         self.handle_asset: Callable[[bytes, str], str] | None = handle_asset
@@ -193,15 +193,12 @@ class MSGParser:
 
     @classmethod
     def _decode_date(cls, data: bytes) -> datetime | None:
-        """Decoding OLE date format"""
+        """Decode a PT_SYSTIME value: a FILETIME (100-ns intervals since 1601-01-01)."""
         if not data or len(data) < 8:
             return None
         try:
-            timestamp = struct.unpack("<d", data[:8])[0]
-            # OLE Automatic Date Start: 1899-12-30
-            base_date = datetime(1899, 12, 30)
-            # Handling floating-point errors
-            return base_date + timedelta(days=timestamp)
+            intervals = struct.unpack("<q", data[:8])[0]
+            return datetime(1601, 1, 1) + timedelta(microseconds=intervals // 10)
         except Exception as e:
             logger.warning(f"Date decoding failed: {e}")
             return None
@@ -210,8 +207,11 @@ class MSGParser:
         self, prop_id: str, prop_type: PropertyType = PropertyType.PT_UNICODE
     ) -> Any:
         """Get the value of a specified attribute"""
-        if prop_id in self._properties:
-            return self._properties[prop_id]
+        # Key includes the type: the same prop id may be requested as
+        # different types and must not collide in the cache.
+        cache_key = (prop_id, int(prop_type))
+        if cache_key in self._properties:
+            return self._properties[cache_key]
 
         stream_name = self._get_stream_name(prop_id, prop_type)
         data: Any = self._read_stream(stream_name)
@@ -235,7 +235,7 @@ class MSGParser:
         else:
             value = data
 
-        self._properties[prop_id] = value
+        self._properties[cache_key] = value
         return value
 
     # ========== Convenience method ==========
@@ -261,12 +261,12 @@ class MSGParser:
         return email or name or ""
 
     def get_date(self) -> datetime | None:
-        """Get the sending date"""
-        return self.get_property("0037", PropertyType.PT_SYSTIME)
+        """Get the sending date (PR_CLIENT_SUBMIT_TIME 0x0039)"""
+        return self.get_property("0039", PropertyType.PT_SYSTIME)
 
     def get_received_date(self) -> datetime | None:
-        """Get received date"""
-        return self.get_property("007D", PropertyType.PT_SYSTIME)
+        """Get received date (PR_MESSAGE_DELIVERY_TIME 0x0E06)"""
+        return self.get_property("0E06", PropertyType.PT_SYSTIME)
 
     def get_body_text(self) -> str:
         """Get plain text body"""
@@ -277,9 +277,17 @@ class MSGParser:
         if not self.ole:
             return ""
 
+        # Standard location: PidTagBodyHtml 0x1013 PT_BINARY.
+        raw = self.get_property("1013", PropertyType.PT_BINARY)
+        if raw:
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return raw.decode("cp1252", errors="ignore")
+
+        # Legacy locations tried by earlier versions.
         html = self.get_property("0809")
         if not html and self.ole.exists("__substg1.0_0809011F"):
-            # Try to read directly
             data = self._read_stream("__substg1.0_0809011F")
             if data:
                 html = self._decode_string(data)
