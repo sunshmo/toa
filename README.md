@@ -340,7 +340,7 @@ docker run -d \
 Verify if the service is usable, visit http://localhost:56156/ping, Seeing "pong" indicates a normal startup.
 
 > [!tip]
-> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function. Network transports deny local paths by default, hence `--allow-local-paths` above; add `--auth-token` (or the `TOA_MCP_TOKEN` env var) before exposing the port beyond your machine.
+> `-v` option maps a host directory to a container directory, allowing you to use a directory path within the container as the target file path when calling the function. Network transports deny local paths by default, hence `--allow-local-paths` above; add `--auth-token` (or the `TOA_MCP_TOKEN` env var) before exposing the port beyond your machine. The container runs as the unprivileged `toa` user — make sure mounted directories are readable by it.
 
 
 **STDIO**

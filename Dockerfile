@@ -42,7 +42,15 @@ RUN INSTALLED=false; \
     fi
 
 
+# Run as an unprivileged user (/app must stay writable for the workdir
+# and model downloads, e.g. vosk models under $HOME).
+RUN groupadd -r toa \
+    && useradd -r -g toa -m -d /home/toa -s /usr/sbin/nologin toa \
+    && chown toa:toa /app
+
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+USER toa
 ENTRYPOINT ["docker-entrypoint.sh"]
 
