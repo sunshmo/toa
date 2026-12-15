@@ -46,6 +46,7 @@ Examples:
     output_group.add_argument("--highlight", action="store_true", help="Enable highlight")
     output_group.add_argument("--formula", action="store_true", help="Enable mathematical formula rendering")
     output_group.add_argument("--source-url", help="Source file address. An address accessible on a webpage. This parameter is required for some file types, such as PDF, MP3, etc.")
+    output_group.add_argument("--allow-raw-html", action="store_true", help="Allow raw HTML embedded in Markdown/txt to pass through unescaped (default: escaped). Only use for trusted sources.")
     output_group.add_argument("--list-converters", action="store_true", help="List converter description information")
 
     args = parser.parse_args()
@@ -81,17 +82,21 @@ Examples:
         source_url=args.source_url,
     )
 
+    extra_kwargs = {"escape_html": False} if args.allow_raw_html else {}
+
     if args.file is None or args.file == "-":
         result = toa.convert_stdin_stream(
             sys.stdin.buffer,
             input_info=input_info if input_info and not input_info.is_empty else None,
             output_info=output_info,
+            **extra_kwargs,
         )
     else:
         result = toa.convert(
             args.file,
             input_info=input_info if input_info and not input_info.is_empty else None,
             output_info=output_info,
+            **extra_kwargs,
         )
 
     if args.output:

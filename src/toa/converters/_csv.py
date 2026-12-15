@@ -1,3 +1,4 @@
+import html
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
@@ -49,7 +50,9 @@ class CsvConverter(BaseConverter):
                     for _, row in chunk.iterrows():
                         row_html = (
                             "<tr>"
-                            + "".join(f"<td>{cell}</td>" for cell in row)
+                            + "".join(
+                                f"<td>{html.escape(str(cell))}</td>" for cell in row
+                            )
                             + "</tr>"
                         )
                         html_rows.append(row_html)

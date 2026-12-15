@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 import argparse
+import asyncio
 import contextlib
+import sys
 from collections.abc import AsyncIterator
 
-import uvicorn
-from mcp.server import FastMCP
-from mcp.server.sse import SseServerTransport
-from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from mcp.server.websocket import websocket_server
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import Response
-from starlette.routing import Mount, Route, WebSocketRoute
-from starlette.websockets import WebSocket
+try:
+    import uvicorn
+    from mcp.server import FastMCP
+    from mcp.server.sse import SseServerTransport
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from mcp.server.websocket import websocket_server
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import Response
+    from starlette.routing import Mount, Route, WebSocketRoute
+    from starlette.websockets import WebSocket
+except ImportError as e:
+    raise SystemExit(
+        "toa-mcp requires the 'mcp' extra dependencies. "
+        "Install them with: pip install 'toa[mcp]'"
+    ) from e
 
 from toa import Toa
 
@@ -21,7 +29,10 @@ mcp = FastMCP("toa-mcp")
 
 @mcp.tool()
 async def convert_to_html(uri: str) -> str:
-    return _converter.convert(uri).content
+    # Conversion is synchronous and CPU/IO blocking; keep it off the
+    # event loop so concurrent MCP clients are not stalled by one call.
+    result = await asyncio.to_thread(_converter.convert, uri)
+    return result.content
 
 @mcp.tool()
 async def convert_html2md(html_content: str) -> str:
@@ -82,16 +93,17 @@ Examples:
             """Manage the lifecycle of the session manager; each request has a corresponding session."""
             async with session_manager.run():
                 origin = get_origin(args.host, args.port)
-                print(f"{'':=^60}")
-                print("   MCP Server is running")
-                print()
-                print(f"   - Streamable HTTP endpoint: {origin}/mcp")
-                print(f"   - Message endpoint: {origin}/messages/")
-                print(f"   - SSE endpoint: {origin}/sse")
-                print(f"   - WebSocket endpoint: {origin}/ws")
-                print(f"{'':=^60}")
+                # stderr, never stdout: stdout is the MCP stdio channel.
+                print(f"{'':=^60}", file=sys.stderr)
+                print("   MCP Server is running", file=sys.stderr)
+                print(file=sys.stderr)
+                print(f"   - Streamable HTTP endpoint: {origin}/mcp", file=sys.stderr)
+                print(f"   - Message endpoint: {origin}/messages/", file=sys.stderr)
+                print(f"   - SSE endpoint: {origin}/sse", file=sys.stderr)
+                print(f"   - WebSocket endpoint: {origin}/ws", file=sys.stderr)
+                print(f"{'':=^60}", file=sys.stderr)
                 yield
-                print("MCP Server is closing...")
+                print("MCP Server is closing...", file=sys.stderr)
 
         app = Starlette(
             routes=[

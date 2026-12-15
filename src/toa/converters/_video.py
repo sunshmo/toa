@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -17,6 +18,8 @@ try:
     _cv2_available = True
 except ImportError:
     _cv2_available = False
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -324,13 +327,15 @@ class VideoConverter(BaseConverter):
         video_path = None
 
         frame_interval = output_info.frame_interval if output_info else 1.0
-        print(f"Text extraction from start screen (every {frame_interval} seconds)...")
+        logger.info(
+            "Text extraction from start screen (every %s seconds)...", frame_interval
+        )
 
         results: list[SceneText] = []
 
         try:
             if not self.ocr.ready:
-                print("OCR engine unavailable")
+                logger.warning("OCR engine unavailable")
                 return results
 
             with tempfile.NamedTemporaryFile(suffix=".mp4", delete=True) as tmp_file:
@@ -356,8 +361,11 @@ class VideoConverter(BaseConverter):
             frame_count = 0
             processed = 0
 
-            print(
-                f"Video Information - Total Frames: {total_frames}, FPS: {fps:.2f}, Frame Interval: {frame_step}"
+            logger.info(
+                "Video Information - Total Frames: %s, FPS: %.2f, Frame Interval: %s",
+                total_frames,
+                fps,
+                frame_step,
             )
 
             while True:
@@ -383,10 +391,14 @@ class VideoConverter(BaseConverter):
 
                     processed += 1
                     if processed % 10 == 0:
-                        print(
-                            f"Progress: {frame_count}/{total_frames} frames",
-                            f"({frame_count / total_frames * 100:.1f}%), ",
-                            f"Text found at {len(results)}",
+                        logger.info(
+                            "Progress: %s/%s frames (%s%%), Text found at %s",
+                            frame_count,
+                            total_frames,
+                            f"{frame_count / total_frames * 100:.1f}"
+                            if total_frames
+                            else "0.0",
+                            len(results),
                         )
 
                 frame_count += 1
@@ -395,8 +407,10 @@ class VideoConverter(BaseConverter):
             if cap:
                 cap.release()
 
-            print(
-                f"Text extraction from the image is complete. A total of {processed} frames were processed, and text was found at {len(results)} locations."
+            logger.info(
+                "Text extraction complete. A total of %s frames processed, %s text locations found.",
+                processed,
+                len(results),
             )
 
             return results
@@ -405,7 +419,7 @@ class VideoConverter(BaseConverter):
                 video_path.unlink()
 
     def stop(self):
-        print("Stop signal received, processing is being halted....")
+        logger.info("Stop signal received, processing is being halted.")
 
         if self._video_capture and self._video_capture.isOpened():
             self._video_capture.release()

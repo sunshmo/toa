@@ -1,10 +1,13 @@
 import asyncio
 import io
+import logging
 import queue
 import threading
 
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
+
+logger = logging.getLogger(__name__)
 
 
 class WebSocketStreamWrapper(io.RawIOBase):
@@ -26,6 +29,10 @@ class WebSocketStreamWrapper(io.RawIOBase):
         self._receive_task = None
         self._background_thread = None
         self._stop_receiving = False
+        # Set when the peer closed, sent __END__, or receiving stopped.
+        # read() blocks until this is set (standard stream semantics)
+        # instead of returning partial data after an arbitrary idle gap.
+        self._ended = False
 
         # Connect and start receiving
         self._connect()
@@ -37,14 +44,16 @@ class WebSocketStreamWrapper(io.RawIOBase):
         self._loop = asyncio.new_event_loop()
 
         async def connect_ws():
-            _timeout = self.kwargs.get("timeout", 10)
+            timeout = self.kwargs.get("timeout", 10)
             subprotocols = self.kwargs.get("subprotocols")
 
-            # Establish connection
+            # Establish connection (open_timeout bounds the handshake;
+            # run_until_complete below either sets _ws or raises)
             self._ws = await websockets.connect(
                 self.uri,
                 subprotocols=subprotocols,
                 close_timeout=5,  # shutdown timeout
+                open_timeout=timeout,
             )
 
             # Send initialization message
@@ -58,14 +67,6 @@ class WebSocketStreamWrapper(io.RawIOBase):
 
         # Run the connection in the event loop
         self._loop.run_until_complete(connect_ws())
-
-        # Brief wait for connection to be established
-        import time
-
-        timeout = self.kwargs.get("timeout", 30)
-        start_time = time.time()
-        while self._ws is None and time.time() - start_time < timeout:
-            time.sleep(0.01)
 
         if self._ws is None:
             raise ConnectionError(f"Failed to connect to {self.uri}")
@@ -108,10 +109,11 @@ class WebSocketStreamWrapper(io.RawIOBase):
                 except ConnectionClosed:
                     break
                 except Exception as e:
-                    print(f"WebSocket receive error: {e}")
+                    logger.warning("WebSocket receive error: %s", e)
                     break
 
-            # Send end tag
+            # Send end tag and mark EOF for blocked readers.
+            self._ended = True
             self._message_queue.put(None)
 
         # The receiving task runs in a background event loop.
@@ -138,28 +140,33 @@ class WebSocketStreamWrapper(io.RawIOBase):
                 return data
 
         if size == -1:
-            # Read all remaining messages
+            # Read until EOF (peer close / __END__), however long the
+            # gaps between messages are.
             chunks = []
             while True:
                 try:
-                    message = self._message_queue.get(timeout=1)
-                    if message is None:
-                        break
-                    chunks.append(message)
+                    message = self._message_queue.get(timeout=0.5)
                 except queue.Empty:
+                    if self._ended or self._closed:
+                        break
+                    continue
+                if message is None:
                     break
+                chunks.append(message)
             return b"".join(chunks)
         else:
-            # Read the specified size
+            # Read until `size` bytes or EOF.
             data = b""
             while len(data) < size:
                 try:
-                    message = self._message_queue.get(timeout=1)
-                    if message is None:
-                        break
-                    data += message
+                    message = self._message_queue.get(timeout=0.5)
                 except queue.Empty:
+                    if self._ended or self._closed:
+                        break
+                    continue
+                if message is None:
                     break
+                data += message
 
             # cache excess
             if len(data) > size:

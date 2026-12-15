@@ -4,30 +4,30 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .._error import FetchError
 from ..utils import InputInfo
 
 
 def get_http_stream(uri: str, **kwargs) -> httpx.Response:
-    """get HTTP/HTTPS stream"""
-
-    # request config
+    """get HTTP/HTTPS stream; the returned response is already read."""
     timeout = kwargs.get("timeout", 30)
     headers = kwargs.get("headers", {})
+    follow_redirects = kwargs.get("follow_redirects", True)
 
+    client = httpx.Client(timeout=timeout, follow_redirects=follow_redirects)
     try:
-        with httpx.Client(timeout=timeout) as client:
-            response = client.get(uri, headers=headers)
-
-            response.raise_for_status()  # Check HTTP errors
-
-            return response
-
+        response = client.get(uri, headers=headers)
+        response.raise_for_status()  # Check HTTP errors
+        response.read()  # Fully download while the client is still alive
+        return response
     except httpx.HTTPStatusError as e:
-        raise Exception(f"HTTP error {e.response.status_code}: {e}") from e
+        raise FetchError(f"HTTP error {e.response.status_code}: {e}") from e
     except httpx.TimeoutException as e:
-        raise Exception(f"Request timeout: {e}") from e
+        raise FetchError(f"Request timeout: {e}") from e
     except Exception as e:
-        raise Exception(f"Request error: {e}") from e
+        raise FetchError(f"Request error: {e}") from e
+    finally:
+        client.close()
 
 
 def get_response_stream_info(

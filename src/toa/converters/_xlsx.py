@@ -1,3 +1,4 @@
+import html
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
@@ -24,7 +25,7 @@ def _convert_xlsx(
 
         # read sheet
         for sheet_name in wb.sheetnames:
-            html_parts.append(f"<h2>{sheet_name}</h2>")
+            html_parts.append(f"<h2>{html.escape(str(sheet_name))}</h2>")
             html_parts.append("<table>")
 
             sheet = wb[sheet_name]
@@ -39,7 +40,8 @@ def _convert_xlsx(
                     html_parts.append(
                         "<tr>"
                         + "".join(
-                            f"<th>{str(c) if c is not None else ''}</th>" for c in row
+                            f"<th>{html.escape(str(c)) if c is not None else ''}</th>"
+                            for c in row
                         )
                         + "</tr>"
                     )
@@ -47,7 +49,8 @@ def _convert_xlsx(
                     html_parts.append(
                         "<tr>"
                         + "".join(
-                            f"<td>{str(c) if c is not None else ''}</td>" for c in row
+                            f"<td>{html.escape(str(c)) if c is not None else ''}</td>"
+                            for c in row
                         )
                         + "</tr>"
                     )

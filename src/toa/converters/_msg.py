@@ -1,7 +1,10 @@
+import html
+import os
 import tempfile
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
+from .._error import ConversionFailedError
 from ..engines import MSGParser
 from ..utils import InputInfo, OutputInfo
 
@@ -52,6 +55,7 @@ class MsgConverter(BaseConverter):
         output_info: OutputInfo | None = None,
         **kwargs,
     ) -> str:
+        tmp_file_path = None
         try:
             with tempfile.NamedTemporaryFile(
                 suffix=input_info.extension or ".msg", delete=False
@@ -72,9 +76,12 @@ class MsgConverter(BaseConverter):
                 date = parser.get_date()
 
                 # Get the main content (HTML preferred).
-                body = parser.get_body_html()
-                if not body:
-                    body = parser.get_body_text()
+                body_html = parser.get_body_html()
+                if body_html:
+                    body = body_html
+                else:
+                    # Plain-text body must not be interpreted as markup.
+                    body = f"<pre>{html.escape(parser.get_body_text() or '')}</pre>"
 
                 # if body and '<' in body:
                 #     body = self._converter.convert(
@@ -87,12 +94,12 @@ class MsgConverter(BaseConverter):
 
                 # build html
                 html_parts = [
-                    f"<h1>{subject}</h1>",
+                    f"<h1>{html.escape(str(subject or ''))}</h1>",
                     "<h2>Email info</h2>",
                     "<ul>",
-                    f"<li><b>Sender</b>: {sender}</li>",
+                    f"<li><b>Sender</b>: {html.escape(str(sender or ''))}</li>",
                     # f"<li><b>Receiver</b>: {to_addr}</li>",
-                    f"<li><b>Date</b>: {date}</li>",
+                    f"<li><b>Date</b>: {html.escape(str(date or ''))}</li>",
                 ]
 
                 # if attachments and save_attachments:
@@ -101,7 +108,7 @@ class MsgConverter(BaseConverter):
                     html_parts.append("<ul>")
                     for att in attachments:
                         html_parts.append(
-                            f"<li>📎{att.filename} ({att.size} bytes)</li>"
+                            f"<li>📎{html.escape(str(att.filename))} ({att.size} bytes)</li>"
                         )
                     html_parts.append("</ul>")
 
@@ -119,4 +126,7 @@ class MsgConverter(BaseConverter):
                 return "".join(html_parts)
 
         except Exception as e:
-            raise Exception(f"Convert msg to html error: {e}") from e
+            raise ConversionFailedError(f"Convert msg to html error: {e}") from e
+        finally:
+            if tmp_file_path and os.path.exists(tmp_file_path):
+                os.remove(tmp_file_path)

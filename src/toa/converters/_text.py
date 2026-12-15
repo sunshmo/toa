@@ -3,8 +3,10 @@ from typing import BinaryIO
 from charset_normalizer import from_bytes
 
 from .._base_converter import BaseConverter, ConversionResult
-from ..engines import html_converter
+from ..engines import render_markdown
 from ..utils import InputInfo, OutputInfo
+
+_HTML_SUFFIXES = {".html", ".htm", ".xhtml", ".xht"}
 
 
 class TextConverter(BaseConverter):
@@ -42,15 +44,25 @@ class TextConverter(BaseConverter):
         output_info: OutputInfo | None = None,
         **kwargs,
     ) -> ConversionResult:
-        try:
-            if input_info.encoding:
-                content = input_stream.read().decode(input_info.encoding)
-            else:
-                content = str(from_bytes(input_stream.read()).best())
+        raw = input_stream.read()
+        if input_info.encoding:
+            content = raw.decode(input_info.encoding, errors="replace")
+        else:
+            content = str(from_bytes(raw).best())
 
-            html_content = html_converter(content)
+        suffix = (input_info.extension or "").lower()
+        mime = (input_info.mime_type or "").split(";")[0].strip().lower()
 
-            return ConversionResult(content=html_content)
+        # HTML input is already HTML: pass it through unchanged rather
+        # than running it through the Markdown renderer.
+        if suffix in _HTML_SUFFIXES or mime == "text/html":
+            return ConversionResult(content=content)
 
-        except Exception as e:
-            raise e
+        # Embedded raw HTML is escaped by default for text formats
+        # (txt and md alike); pass escape_html=False only for trusted
+        # Markdown that intentionally embeds HTML.
+        escape_html = bool(kwargs.get("escape_html", True))
+
+        return ConversionResult(
+            content=render_markdown(content, escape=escape_html)
+        )

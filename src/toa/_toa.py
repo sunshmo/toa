@@ -1,4 +1,5 @@
 import io
+import logging
 from pathlib import Path
 from typing import BinaryIO
 
@@ -6,6 +7,7 @@ from ._base_converter import BaseConverter, ConversionResult, ConverterInfo
 from ._error import (
     ConversionFailedError,
     ConverterNotFoundError,
+    FetchError,
     UnsupportedError,
 )
 from .converters import (
@@ -40,6 +42,8 @@ from .utils import (
     parse_data_uri,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class Toa:
     """Convert documents (txt, markdown, pdf, etc.) to HTML"""
@@ -68,9 +72,13 @@ class Toa:
 
     def disable_converters(self, namelist: list[str]):
         """Disable converter by name"""
-        for converter in self._converters:
-            if type(converter).__name__ in namelist:
-                self._converters.remove(converter)
+        # Rebuild rather than remove() while iterating, which skips the
+        # element following each removed one.
+        self._converters = [
+            converter
+            for converter in self._converters
+            if type(converter).__name__ not in namelist
+        ]
 
     def add_converter(self, converter: BaseConverter):
         if converter not in self._converters:
@@ -87,38 +95,39 @@ class Toa:
         ]
 
     def get_converters(self, input_info: InputInfo) -> list[BaseConverter]:
-        result: list[BaseConverter] = []
+        """Converters matching extension first, then MIME type, deduplicated.
 
+        Extension matches take priority; MIME-only matches are appended as
+        fallbacks so ``convert_stream`` can retry with another converter
+        when the first one fails on a mislabeled stream.
+        """
         if input_info.mime_type is None and input_info.extension is None:
-            return result
+            return []
 
-        # Ensure the converter is unique
-        for converter in self._converters:
-            if len(result) == 0:
-                # extension may be empty
-                if input_info.extension and input_info.extension in converter.suffixes:
-                    result.append(converter)
+        extension = input_info.extension.lower() if input_info.extension else None
+        if extension and not extension.startswith("."):
+            extension = f".{extension}"
+        mime_type = (
+            input_info.mime_type.split(";")[0].strip().lower()
+            if input_info.mime_type
+            else None
+        )
 
-                # mime_type
-                if (
-                    input_info.mime_type
-                    and input_info.mime_type in converter.mime_types
-                ):
-                    if converter not in result:
-                        result.append(converter)
-            else:
-                if converter not in result:
-                    if (
-                        input_info.extension is None
-                        and input_info.mime_type is not None
-                        and input_info.extension in converter.suffixes
-                    ) or (
-                        input_info.extension is not None
-                        and input_info.mime_type is None
-                        and input_info.mime_type in converter.mime_types
-                    ):
-                        result.append(converter)
-        return result
+        def matches_suffix(converter: BaseConverter) -> bool:
+            return extension is not None and extension in [
+                suffix.lower() for suffix in converter.suffixes
+            ]
+
+        def matches_mime(converter: BaseConverter) -> bool:
+            return mime_type is not None and mime_type in [
+                declared.lower() for declared in converter.mime_types
+            ]
+
+        by_extension = [c for c in self._converters if matches_suffix(c)]
+        by_mime = [
+            c for c in self._converters if c not in by_extension and matches_mime(c)
+        ]
+        return by_extension + by_mime
 
     def convert(
         self,
@@ -164,15 +173,44 @@ class Toa:
             return self.convert_local(input_path, input_info, output_info, **kwargs)
 
         if StreamDetector.is_binary_stream(input_path):
+            # Buffer non-seekable streams first: type detection reads the
+            # stream, which would otherwise consume the caller's data.
+            try:
+                seekable = input_path.seekable()
+            except Exception:
+                seekable = False
+            if not seekable:
+                input_path = self._drain_stream(input_path)
             return self.convert_stream(
                 input_path,
                 input_info=StreamDetector.ensure_stream_info(
                     input_path, excepted_stream_info=input_info
                 ),
+                output_info=output_info,
                 **kwargs,
             )
 
         raise UnsupportedError(f"Unsupported file type: {input_path}")
+
+    @staticmethod
+    def _drain_stream(stream: BinaryIO, chunk_size: int = 8192) -> io.BytesIO:
+        """Read a (possibly non-seekable) stream to EOF into a seekable buffer."""
+        buffer = io.BytesIO()
+        while True:
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
+            buffer.write(chunk)
+        buffer.seek(0)
+        return buffer
+
+    @staticmethod
+    def _split_transport_kwargs(
+        kwargs: dict, transport_keys: tuple[str, ...]
+    ) -> tuple[dict, dict]:
+        """Split kwargs into (transport-specific, converter-facing) dicts."""
+        transport = {k: kwargs.pop(k) for k in transport_keys if k in kwargs}
+        return transport, kwargs
 
     def convert_http_stream(
         self,
@@ -182,30 +220,33 @@ class Toa:
         **kwargs,
     ) -> "ConversionResult":
         """Convert URI to stream"""
-
+        transport_kwargs, converter_kwargs = self._split_transport_kwargs(
+            dict(kwargs), ("timeout", "headers", "follow_redirects")
+        )
+        response = None
         try:
-            response = get_http_stream(uri, **kwargs)
-            input_info = get_response_stream_info(response, input_info)
+            response = get_http_stream(uri, **transport_kwargs)
+            resolved_info = get_response_stream_info(response, input_info)
 
-            # convert to BytesIO
             stream = io.BytesIO()
-
             if hasattr(response, "iter_bytes"):
-                # ??: If it's a text type, you can try sorting by line.
-                for chunk in response.iter_bytes(chunk_size=512):
+                for chunk in response.iter_bytes(chunk_size=65536):
                     stream.write(chunk)
 
             stream.seek(0)
-
-            # ensure close
-            response.close()
-
-            return self.convert_stream(stream, input_info, output_info, **kwargs)
-
+            if resolved_info.is_empty:
+                resolved_info = StreamDetector.ensure_stream_info(stream, None)
+                stream.seek(0)
+            return self.convert_stream(
+                stream, resolved_info, output_info, **converter_kwargs
+            )
+        except FetchError:
+            raise
         except Exception as e:
-            raise Exception(f"Failed to fetch stream: {str(e)}") from e
+            raise ConversionFailedError(f"Failed to fetch stream: {e}") from e
         finally:
-            pass
+            if response is not None:
+                response.close()
 
     def convert_ws_stream(
         self,
@@ -217,30 +258,28 @@ class Toa:
         """Convert ws URI to stream"""
         import json
 
-        try:
-            # WebSocket does not support seek; data caching is required.
-            buffer = io.BytesIO()
-            with WebSocketStreamWrapper(
-                uri,
-                **{
-                    "init_message": json.dumps({"toa": "toa"}),
-                    **kwargs,
-                },
-            ) as ftp:
-                buffer.write(ftp.read(4096))
+        transport_kwargs, converter_kwargs = self._split_transport_kwargs(
+            dict(kwargs), ("timeout", "subprotocols", "init_message")
+        )
+        # WebSocket does not support seek; drain the whole stream (a single
+        # read(4096) would truncate anything larger) into a seekable buffer.
+        with WebSocketStreamWrapper(
+            uri,
+            **{
+                "init_message": json.dumps({"toa": "toa"}),
+                **transport_kwargs,
+            },
+        ) as ws:
+            buffer = self._drain_stream(ws)
 
-            return self.convert_stream(
-                buffer,
-                input_info=StreamDetector.ensure_stream_info(
-                    buffer, excepted_stream_info=input_info
-                ),
-                output_info=output_info,
-                **kwargs,
-            )
-        except Exception as e:
-            raise e
-        finally:
-            pass
+        return self.convert_stream(
+            buffer,
+            input_info=StreamDetector.ensure_stream_info(
+                buffer, excepted_stream_info=input_info
+            ),
+            output_info=output_info,
+            **converter_kwargs,
+        )
 
     def convert_ftp_stream(
         self,
@@ -250,23 +289,20 @@ class Toa:
         **kwargs,
     ) -> ConversionResult:
         """Convert ftp URI to stream"""
-        try:
-            buffer = io.BytesIO()
-            with FTPStreamWrapper(uri, **kwargs) as ftp:
-                buffer.write(ftp.read(4096))
+        transport_kwargs, converter_kwargs = self._split_transport_kwargs(
+            dict(kwargs), ("timeout", "username", "password", "passive")
+        )
+        with FTPStreamWrapper(uri, **transport_kwargs) as ftp_stream:
+            buffer = self._drain_stream(ftp_stream)
 
-            return self.convert_stream(
-                buffer,
-                input_info=StreamDetector.ensure_stream_info(
-                    buffer, excepted_stream_info=input_info
-                ),
-                output_info=output_info,
-                **kwargs,
-            )
-        except Exception as e:
-            raise e
-        finally:
-            pass
+        return self.convert_stream(
+            buffer,
+            input_info=StreamDetector.ensure_stream_info(
+                buffer, excepted_stream_info=input_info
+            ),
+            output_info=output_info,
+            **converter_kwargs,
+        )
 
     def convert_local(
         self,
@@ -277,24 +313,24 @@ class Toa:
     ) -> ConversionResult:
         """Converting local files allows for the explicit determination of file information."""
         input_file = Path(input_path)
+        if isinstance(input_path, str) and input_path.startswith("file:"):
+            from urllib.parse import unquote, urlparse
 
-        try:
-            with open(input_file, "rb") as infile:
-                return self.convert_stream(
+            input_file = Path(unquote(urlparse(input_path).path))
+
+        with open(input_file, "rb") as infile:
+            return self.convert_stream(
+                infile,
+                StreamDetector.ensure_stream_info(
                     infile,
-                    StreamDetector.ensure_stream_info(
-                        infile,
-                        # Predetermined flow information
-                        # user expected
-                        excepted_stream_info=input_info
-                        or InputInfo(extension=input_file.suffix),
-                    ),
-                    output_info=output_info,
-                    **kwargs,
-                )
-        except Exception as e:
-            print(f"Convert local error: {e}")
-            raise e
+                    # Predetermined flow information
+                    # user expected
+                    excepted_stream_info=input_info
+                    or InputInfo(extension=input_file.suffix),
+                ),
+                output_info=output_info,
+                **kwargs,
+            )
 
     def convert_data_uri(
         self,
@@ -304,31 +340,20 @@ class Toa:
         **kwargs,
     ) -> ConversionResult:
         """Converting a string starting with "data:" and resembling base64 allows you to definitively determine its extension."""
-        try:
-            data, mime_type, extension, encoding = parse_data_uri(data_uri)
+        data, mime_type, extension, encoding = parse_data_uri(data_uri)
 
-            if input_info and not input_info.is_empty:
-                input_info = input_info
-            else:
-                # Predetermined flow information
-                input_info = InputInfo(
-                    extension=extension,
-                    mime_type=mime_type,
-                    encoding=encoding,
-                    # It can be determined to be a string.
-                    is_text=True if encoding else False,
-                )
+        if not (input_info and not input_info.is_empty):
+            input_info = InputInfo(
+                extension=extension,
+                mime_type=mime_type,
+                encoding=encoding,
+                is_text=bool(encoding),
+            )
 
-            stream = io.BytesIO(data)
-            original_pos = stream.tell()
-
-            input_info = StreamDetector.ensure_stream_info(stream, input_info)
-
-            stream.seek(original_pos)
-            return self.convert_stream(stream, input_info, output_info, **kwargs)
-        except Exception as e:
-            print(f"Convert local error: {e}")
-            raise e
+        stream = io.BytesIO(data)
+        resolved_info = StreamDetector.ensure_stream_info(stream, input_info)
+        stream.seek(0)
+        return self.convert_stream(stream, resolved_info, output_info, **kwargs)
 
     def convert_string(
         self,
@@ -339,18 +364,11 @@ class Toa:
     ) -> ConversionResult:
         """Treat the input content as a string"""
         encoding = "utf-8"
-        try:
-            if input_info and not input_info.is_empty:
-                input_info = input_info
-            else:
-                input_info = InputInfo(extension=".txt", encoding=encoding)
+        if not (input_info and not input_info.is_empty):
+            input_info = InputInfo(extension=".txt", encoding=encoding)
 
-            stream = io.BytesIO(content.encode(encoding))
-
-            return self.convert_stream(stream, input_info, output_info, **kwargs)
-        except Exception as e:
-            print(f"Convert local error: {e}")
-            raise e
+        stream = io.BytesIO(content.encode(encoding))
+        return self.convert_stream(stream, input_info, output_info, **kwargs)
 
     def convert_stdin_stream(
         self,
@@ -360,15 +378,12 @@ class Toa:
         **kwargs,
     ) -> ConversionResult:
         """Convert standard input stream"""
-        if not stream.seekable():
-            buffer = io.BytesIO()
-            while True:
-                chunk = stream.read(4096)
-                if not chunk:
-                    break
-                buffer.write(chunk)
-            buffer.seek(0)
-            stream = buffer
+        try:
+            seekable = stream.seekable()
+        except Exception:
+            seekable = False
+        if not seekable:
+            stream = self._drain_stream(stream)
             input_info = StreamDetector.ensure_stream_info(stream, input_info)
 
         if input_info is None:
@@ -394,62 +409,67 @@ class Toa:
             input_info (InputInfo): Deterministic streaming information
             output_info (OutputInfo): file content output information
         """
+        if input_info is None or input_info.is_empty:
+            raise ValueError("final stream info is empty")
+
+        # Non-seekable streams (sockets, pipes) cannot be rewound between
+        # converter attempts, so buffer them once up front.
         try:
-            # Finally, check if the detection stream information exists.
-            if input_info is None or (input_info and input_info.is_empty):
-                raise Exception("final stream info is empty")
+            seekable = stream.seekable()
+        except Exception:
+            seekable = False
+        if not seekable:
+            stream = self._drain_stream(stream)
 
-            # Find the corresponding converter based on the inferred information.
-            converters = self.get_converters(input_info)
+        # Find the corresponding converter based on the inferred information.
+        converters = self.get_converters(input_info)
 
-            if not converters:
-                raise ConverterNotFoundError("No converters found")
+        if not converters:
+            raise ConverterNotFoundError(
+                f"No converters found for extension={input_info.extension!r} "
+                f"mime_type={input_info.mime_type!r}"
+            )
 
-            if len(converters) > 1:
-                print("Multiple converters found", converters)
+        if len(converters) > 1:
+            logger.debug("Multiple converters found: %s", converters)
 
-            # Record the exception from the last failure for fallback purposes.
-            last_exception = None
-
-            # Record current stream cursor
+        try:
             original_pos = stream.tell()
+        except Exception:
+            original_pos = 0
 
-            for converter in converters:
+        last_exception: Exception | None = None
+        for converter in converters:
+            try:
+                if not converter.check_dependencies:
+                    raise ModuleNotFoundError(f"Module not found: {converter}")
+
+                stream.seek(original_pos)
+
+                result = converter.convert(stream, input_info, output_info, **kwargs)
+
+                result.content = self.render(
+                    content=result.content,
+                    converter=converter,
+                    output_info=output_info,
+                    **kwargs,
+                )
+                return result
+
+            except Exception as e:
+                logger.warning(
+                    "Converter %s failed: %s", converter.__class__.__name__, e
+                )
+                last_exception = e
+            finally:
                 try:
-                    if not converter.check_dependencies:
-                        raise ModuleNotFoundError(f"Module not found: {converter}")
-
-                    if stream.seekable():
-                        stream.seek(0)
-
-                    result = converter.convert(
-                        stream, input_info, output_info, **kwargs
-                    )
-
-                    result.content = self.render(
-                        content=result.content,
-                        converter=converter,
-                        output_info=output_info,
-                        **kwargs,
-                    )
-
-                    return result
-
-                except Exception as e:
-                    print(f"Converter {converter.__class__.__name__} failed: {str(e)}")
-                    last_exception = e
-                    continue
-                finally:
-                    # restore cursor
                     stream.seek(original_pos)
+                except Exception:
+                    pass
 
-            raise ConversionFailedError(
-                "All available converters failed to process the stream."
-            ) from last_exception
-
-        except Exception as e:
-            print(f"Convert stream error: {e}")
-            raise e
+        raise ConversionFailedError(
+            "All available converters failed to process the stream."
+        ) from last_exception
 
     @classmethod
     def render(
@@ -470,19 +490,29 @@ class Toa:
         if wrapper_name is None:
             if template_info.is_empty:
                 return content
-            return '\n'.join(template_info.links) + content + '\n'.join(template_info.scripts) + '\n'.join(template_info.runs)
+            # template_info.html_content carries transforms (e.g. mermaid);
+            # fall back to the raw content when no transform ran.
+            body = template_info.html_content or content
+            return (
+                "\n".join(template_info.links)
+                + body
+                + "\n".join(template_info.scripts)
+                + "\n".join(template_info.runs)
+            )
 
-        # custom render
-        if hasattr(converter, wrapper_name):
-            method = getattr(converter, wrapper_name)
-            if not callable(method):
-                raise TypeError(f"{wrapper_name} is not callable")
-            result = method(content, template_info, **kwargs)
-            if not isinstance(result, str):
-                raise TypeError(
-                    f"Expected str from {wrapper_name}, got {type(result).__name__}"
-                )
-            return result
+        # Custom render: only public callables defined on the converter
+        # class may be selected by name. This prevents wrapper strings
+        # such as "__class__" or "convert" from reaching arbitrary
+        # attributes.
+        if not wrapper_name.startswith("_"):
+            method = getattr(converter, wrapper_name, None)
+            if callable(method):
+                result = method(content, template_info, **kwargs)
+                if not isinstance(result, str):
+                    raise TypeError(
+                        f"Expected str from {wrapper_name}, got {type(result).__name__}"
+                    )
+                return result
 
         raise AttributeError(
             f"Converter {type(converter).__name__} has no method '{wrapper_name}'"
@@ -494,7 +524,7 @@ class Toa:
         from markdownify import markdownify as md
 
         try:
-            markdown_result = md(
+            return md(
                 html_content,
                 heading_style="ATX",
                 bullets="-",
@@ -502,9 +532,6 @@ class Toa:
                 autolinks=True,
                 **options,
             )
-
-            return markdown_result
-
-        except Exception as e:
-            print(f"html2md error: {e}")
+        except Exception:
+            logger.exception("html2md failed")
             return ""

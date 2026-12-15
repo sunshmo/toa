@@ -5,16 +5,13 @@ from typing import BinaryIO
 from .utils import InputInfo, OutputInfo
 
 
+@dataclass
 class ConversionResult:
     """
     Conversion result
     """
 
-    def __init__(
-        self,
-        content: str,
-    ) -> None:
-        self.content = content
+    content: str
 
 @dataclass(kw_only=True, frozen=True)
 class ConverterInfo:
@@ -22,11 +19,7 @@ class ConverterInfo:
     description: str | None
 
 
-@dataclass
 class BaseConverter(ABC):
-    def __init__(self) -> None:
-        super().__init__()
-
     @property
     @abstractmethod
     def check_dependencies(self) -> bool:

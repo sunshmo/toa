@@ -1,15 +1,39 @@
 import base64
 import ipaddress
+import logging
 import mimetypes
 import socket
 from urllib.parse import urlparse
 
+logger = logging.getLogger(__name__)
+
 
 def looks_like_path(s: str) -> bool:
-    from pathlib import PurePath
+    """Heuristic: does *s* look like a filesystem path rather than prose?
+
+    An existing path always counts. Otherwise the string must be free of
+    whitespace/markup characters and carry a drive, be absolute, or end in
+    a file suffix. This stops plain text such as ``"# title <b>a/b</b>"``
+    (which contains ``/``) from being mistaken for a local file, while
+    still routing ``"report.pdf"`` / ``"data/report.pdf"`` to the loader.
+    """
+    from pathlib import Path, PurePath
+
+    if not s:
+        return False
+    try:
+        if Path(s).exists():
+            return True
+    except (OSError, ValueError):
+        pass
+
+    if any(ch.isspace() or ord(ch) < 32 for ch in s):
+        return False
+    if any(ch in s for ch in '<>"'):
+        return False
 
     p = PurePath(s)
-    return bool(p.drive) or p.is_absolute() or bool(p.parent.name)
+    return bool(p.drive) or p.is_absolute() or bool(p.suffix)
 
 
 class URIHelper:
@@ -80,7 +104,7 @@ class URIHelper:
             return "remote"
 
         except Exception as e:
-            print(e)
+            logger.warning("URI classification failed for %r: %s", uri, e)
             return "invalid"
 
     @classmethod
@@ -103,7 +127,7 @@ class URIHelper:
                     if ip.is_loopback or ip.is_private:
                         return True
             except Exception as e:
-                print(e)
+                logger.debug("Host resolution failed for %s: %s", hostname, e)
                 pass
 
         return False

@@ -76,6 +76,7 @@ toa md.md -o md.html --wrapper default --mermaid --highlight --formula
 - `--mermaid`: mermaid rendering is required.
 - `--highlight`: highlight rendering is required.
 - `--formula`: Requires support for rendering mathematical formulas.
+- `--allow-raw-html`: let raw HTML embedded in Markdown/txt pass through unescaped (default: escaped). Only use for trusted sources; the Python equivalent is `toa.convert(..., escape_html=False)`.
 
 
 standard input
@@ -112,6 +113,13 @@ toa = Toa()
 result = toa.convert('md.md')
 print(result.content)  # <p>md.md</p>
 ```
+
+> [!warning]
+> **Security notes**
+> - Data taken from documents (JSON keys/values, spreadsheet cells, feed titles, email headers, ...) is HTML-escaped before it reaches the output, and raw HTML embedded in Markdown/txt is escaped by default (see `--allow-raw-html` above).
+> - Formats whose content *is* HTML (`.html`, EPUB chapters, the HTML part of emails) are passed through as HTML by design. If you render converted output in a browser for other users, sanitize it first (e.g. in a sandboxed iframe) — Toa does not strip active content from those formats.
+> - Errors raise `toa.ToaError` subclasses (`FetchError` for HTTP/FTP failures, `ConversionFailedError`, `ConverterNotFoundError`, `StreamDetectionError`), so a single `except ToaError` catches library failures.
+> - The `toa-mcp` HTTP transports bind `0.0.0.0` without authentication, and `convert_to_html` accepts local paths and arbitrary URLs. Only expose it on trusted networks (bind `--host 127.0.0.1` or put it behind an authenticated reverse proxy), never directly on the public internet.
 
 
 ## toa-mcp

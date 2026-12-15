@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import base64
 import html
+import logging
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
 from ..utils import InputInfo, OutputInfo
+
+logger = logging.getLogger(__name__)
 
 try:
     from pptx import Presentation
@@ -125,7 +128,7 @@ def _convert_chart_to_html(chart):
         return html_output
 
     except Exception as e:
-        print(f"Convert chart to html error: {e}")
+        logger.warning("Convert chart to html error: %s", e)
         return '<div class="chart">[Chart data unavailable]</div>\n'
 
 

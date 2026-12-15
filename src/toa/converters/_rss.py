@@ -1,4 +1,6 @@
+import html
 from typing import BinaryIO
+from urllib.parse import urlparse
 
 from .._base_converter import BaseConverter, ConversionResult
 from ..utils import InputInfo, OutputInfo
@@ -9,6 +11,15 @@ try:
     _feedparser_available = True
 except ImportError:
     _feedparser_available = False
+
+
+def _safe_href(url: str) -> str:
+    """Attribute-escaped href restricted to http/https or relative URLs."""
+    url = (url or "").strip()
+    scheme = urlparse(url).scheme.lower()
+    if scheme and scheme not in ("http", "https"):
+        return "#"
+    return html.escape(url, quote=True)
 
 
 class RSSConverter(BaseConverter):
@@ -55,24 +66,27 @@ class RSSConverter(BaseConverter):
                     }
                 </style>
                 """,
-                f"<h1>{feed.feed.title}</h1>",
+                f"<h1>{html.escape(str(getattr(feed.feed, 'title', '') or ''))}</h1>",
             ]
 
-            if hasattr(feed.feed, "description"):
-                html_parts.append(f"<p>{feed.feed.description}</p>")
+            description = getattr(feed.feed, "description", None)
+            if description:
+                html_parts.append(f"<p>{html.escape(str(description))}</p>")
 
             for entry in feed.entries[:20]:  # latest 20
                 html_parts.append('<div class="entry">')
                 html_parts.append(
-                    f'<h2 class="entry-title"><a href="{entry.link}">{entry.title}</a></h2>'
+                    f'<h2 class="entry-title"><a href="{_safe_href(str(getattr(entry, "link", "") or ""))}">'
+                    f"{html.escape(str(getattr(entry, 'title', '') or ''))}</a></h2>"
                 )
                 html_parts.append(
-                    f'<div class="entry-meta">Posted in: {entry.get("published", "Unknow")}</div>'
+                    f'<div class="entry-meta">Posted in: {html.escape(str(entry.get("published", "Unknow")))}</div>'
                 )
 
-                if hasattr(entry, "summary"):
+                summary = getattr(entry, "summary", None)
+                if summary:
                     html_parts.append(
-                        f'<div class="entry-summary">{entry.summary}</div>'
+                        f'<div class="entry-summary">{html.escape(str(summary))}</div>'
                     )
 
                 html_parts.append("</div>")

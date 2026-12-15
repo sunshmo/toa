@@ -1,6 +1,11 @@
 import ftplib
 import io
+import logging
 from urllib.parse import urlparse
+
+from .._error import FetchError
+
+logger = logging.getLogger(__name__)
 
 
 class FTPStreamWrapper(io.RawIOBase):
@@ -14,8 +19,9 @@ class FTPStreamWrapper(io.RawIOBase):
         self._buffer = b""
         self._buffer_pos = 0
 
-        # Parse URI
-        self._parse_uri(uri)
+        # Parse URI (forward kwargs so username/password/passive/timeout
+        # overrides are not silently ignored)
+        self._parse_uri(uri, **kwargs)
 
         # Establish connection
         self._connect()
@@ -62,7 +68,7 @@ class FTPStreamWrapper(io.RawIOBase):
             # Use the SIZE command to get the file size.
             self._total_size = self.ftp.size(self.path)
         except Exception as e:
-            print(f"Error getting file size: {e}")
+            logger.warning("Error getting file size: %s", e)
             self._total_size = None
 
     def read(self, size: int = -1) -> bytes:
@@ -139,7 +145,7 @@ class FTPStreamWrapper(io.RawIOBase):
         except StopIteration:
             pass
         except Exception as e:
-            raise Exception(f"FTP download failed: {e}") from e
+            raise FetchError(f"FTP download failed: {e}") from e
 
         return data.getvalue()[:size]
 
@@ -197,7 +203,7 @@ class FTPStreamWrapper(io.RawIOBase):
             self.ftp.voidcmd("REST 0")
             return True
         except ftplib.error_perm as e:
-            print(f"FTP server does not support REST command: {e}")
+            logger.debug("FTP server does not support REST command: %s", e)
             return False
 
     def close(self) -> None:

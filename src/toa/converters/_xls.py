@@ -1,3 +1,4 @@
+import html
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
@@ -40,7 +41,7 @@ def _convert_xls(
         wb = xlrd.open_workbook(tmp_file_path, on_demand=True)
 
         for sheet_name in wb.sheet_names():
-            html_parts.append(f"<h2>{sheet_name}</h2>")
+            html_parts.append(f"<h2>{html.escape(str(sheet_name))}</h2>")
             html_parts.append("<table><tbody>")
 
             sheet = wb.sheet_by_name(sheet_name)
@@ -61,11 +62,19 @@ def _convert_xls(
                 # write tr element
                 if row_idx == 0:
                     html_parts.append(
-                        "<tr>" + "".join(f"<th>{c}</th>" for c in cleaned_row) + "</tr>"
+                        "<tr>"
+                        + "".join(
+                            f"<th>{html.escape(c)}</th>" for c in cleaned_row
+                        )
+                        + "</tr>"
                     )
                 else:
                     html_parts.append(
-                        "<tr>" + "".join(f"<td>{c}</td>" for c in cleaned_row) + "</tr>"
+                        "<tr>"
+                        + "".join(
+                            f"<td>{html.escape(c)}</td>" for c in cleaned_row
+                        )
+                        + "</tr>"
                     )
 
             html_parts.append("</tbody></table>")

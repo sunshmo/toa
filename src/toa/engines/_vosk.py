@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import threading
 import urllib.request
@@ -16,6 +17,8 @@ try:
     _vosk_available = True
 except ImportError:
     _vosk_available = False
+
+logger = logging.getLogger(__name__)
 
 
 def download_model(language: str) -> str:
@@ -51,14 +54,14 @@ def download_model(language: str) -> str:
                 zip_ref.extractall(base_dir)
 
         except Exception as e:
-            print(f"Error during download or decompression: {e}")
+            logger.warning("Error during model download or decompression: %s", e)
             raise e
 
         finally:
             if zip_file_path.exists():
                 zip_file_path.unlink()
     else:
-        print(f"The model already exists.: {model_dir}")
+        logger.debug("Speech model already exists: %s", model_dir)
         pass
 
     return str(model_dir)
@@ -135,7 +138,7 @@ class VoskRecognise:
 
             return rec
         except Exception as e:
-            print(f"Failed to initialize recognizer: {e}")
+            logger.warning("Failed to initialize recognizer: %s", e)
             raise e
 
     def _transcribe(self, rec: KaldiRecognizer) -> list[SpeechText]:
@@ -149,7 +152,7 @@ class VoskRecognise:
             while self.running:
                 pcm_chunk = self.ffmpeg_process.stdout.read(4000)
                 if not pcm_chunk:
-                    print("transcribe processing completed")
+                    logger.debug("Transcribe processing completed")
                     break
 
                 if rec.AcceptWaveform(pcm_chunk):
@@ -181,7 +184,7 @@ class VoskRecognise:
         except Exception as e:
             _, stderr_data = self.ffmpeg_process.communicate()
             error_msg = stderr_data.decode("utf-8", errors="ignore")
-            print(f"transcribe processing error: {e} | ffmpeg log: {error_msg}")
+            logger.warning("Transcribe processing error: %s | ffmpeg log: %s", e, error_msg)
             return []
         finally:
             self._cleanup()
@@ -214,7 +217,7 @@ class VoskRecognise:
             FileNotFoundError,
             subprocess.TimeoutExpired,
         ):
-            print("ffmpeg not found, please install it first.")
+            logger.warning("ffmpeg not found, please install it first.")
             return False
 
     def from_media(self, media_path: str) -> list[SpeechText]:
@@ -226,7 +229,7 @@ class VoskRecognise:
 
         rec = self.get_recognizer()
 
-        print(f"Processing media: {media_path}")
+        logger.info("Processing media: %s", media_path)
 
         cmd = [
             "ffmpeg",
@@ -317,5 +320,5 @@ def _feed_ffmpeg_stdin(process, binary_io_stream, chunk_size=64 * 1024):
         try:
             process.stdin.close()
         except Exception as e:
-            print(f"write stream error: {e}")
+            logger.warning("Write stream error: %s", e)
             pass

@@ -1,4 +1,7 @@
+import logging
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 try:
     import numpy as np
@@ -53,7 +56,7 @@ class OcrEngine:
 
     def init_engine(self):
         if self._ready:
-            print("Ocr engine has initialized")
+            logger.debug("OCR engine already initialized")
             return
 
         lang = self.lang.lower().strip()
@@ -64,7 +67,7 @@ class OcrEngine:
                 self._ready = True
             except Exception as e:
                 self._ready = False
-                print(f"PaddleOCR initialization failed: {e}")
+                logger.warning("PaddleOCR initialization failed: %s", e)
 
         elif self.engine_name == 'easyocr':
             lang_map = {'ch': ['ch_sim', 'en'], 'en': ['en']}
@@ -87,7 +90,7 @@ class OcrEngine:
         results: list[OcrResult] = []
 
         if not self.engine:
-            raise Exception("Ocr engine not initialized")
+            raise RuntimeError("OCR engine not initialized")
 
         if self.engine_name == "paddle":
             for result in self.engine.predict(image_array):

@@ -42,6 +42,41 @@ class XMLToHTMLHandler(xml.sax.ContentHandler):
         # Auto detect mode
         self.auto_detect_mode = None
         self.sample_size = 100
+        self._node_counter = 0
+
+    def startElement(self, name, attrs):  # noqa: N802 - xml.sax callback name
+        # Flush text collected so far into the parent element (mixed content).
+        if self.element_stack and self.characters_buffer:
+            self.element_stack[-1]["text"] += "".join(self.characters_buffer)
+        self.characters_buffer = []
+
+        element = {
+            "name": name,
+            "attributes": dict(attrs.items()) if attrs else {},
+            "text": "",
+            "children": [],
+        }
+        if self.element_stack:
+            self.element_stack[-1]["children"].append(element)
+        else:
+            self.root_elements.append(element)
+        self.element_stack.append(element)
+        self.element_counts[name] += 1
+        self.current_element = element
+        self.current_path.append(name)
+
+    def endElement(self, name):  # noqa: N802 - xml.sax callback name
+        if self.element_stack:
+            element = self.element_stack.pop()
+            element["text"] = (
+                element.get("text", "") + "".join(self.characters_buffer)
+            ).strip()
+            self.current_element = (
+                self.element_stack[-1] if self.element_stack else None
+            )
+        self.characters_buffer = []
+        if self.current_path:
+            self.current_path.pop()
 
     def characters(self, content):
         if content.strip():
@@ -207,12 +242,17 @@ class XMLToHTMLHandler(xml.sax.ContentHandler):
         if depth > self.max_depth:
             return
 
-        unique_id = f"node_{node_id}_{depth}_{hash(str(element))}"
+        # Deterministic, unique ids (hash() is randomized per process).
+        self._node_counter += 1
+        unique_id = f"node_{node_id}_{depth}_{self._node_counter}"
 
         # Node header
         attrs_str = ""
         if element.get("attributes"):
-            attrs = ", ".join([f'{k}="{v}"' for k, v in element["attributes"].items()])
+            attrs = ", ".join(
+                f'{escape(str(k))}="{escape(str(v), quote=True)}"'
+                for k, v in element["attributes"].items()
+            )
             attrs_str = f' <span class="attribute">[{attrs}]</span>'
 
         self._add_line('<div class="tree-node">')
@@ -227,7 +267,7 @@ class XMLToHTMLHandler(xml.sax.ContentHandler):
             self._add_line('    <span class="toggle-icon">•</span>')
 
         self._add_line(
-            f'    <span class="element-name">&lt;{element["name"]}{attrs_str}&gt;</span>'
+            f'    <span class="element-name">&lt;{escape(str(element["name"]))}{attrs_str}&gt;</span>'
         )
 
         # If there is text content, display a preview.
@@ -267,10 +307,16 @@ class XMLToHTMLHandler(xml.sax.ContentHandler):
             handler = XMLToHTMLHandler(mode=mode, max_depth=max_depth)
             parser = xml.sax.make_parser()
             parser.setContentHandler(handler)
+            try:
+                from xml.sax.handler import feature_external_ges
+
+                parser.setFeature(feature_external_ges, False)
+            except Exception:
+                pass  # Feature unsupported by this parser; expat is non-validating.
             parser.parse(xml_source)
             return handler.to_html()
 
-        except xml.sax.SAXParseException as e:
+        except xml.sax.SAXException as e:
             return f"""
                     <div class="error">
                         <h2>XML parse error</h2>
@@ -279,5 +325,11 @@ class XMLToHTMLHandler(xml.sax.ContentHandler):
                     """
 
     def to_html(self) -> str:
-        """Get the generated HTML string"""
+        """Get the generated HTML string (generating it on first use)."""
+        if not self.html_parts:
+            if self.mode in ("table", "tree"):
+                self.auto_detect_mode = self.mode
+            else:
+                self.auto_detect_mode = self._detect_best_mode()
+            self._generate_html()
         return "\n".join(self.html_parts)

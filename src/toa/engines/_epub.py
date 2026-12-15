@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -15,6 +16,8 @@ try:
     _selectolax_available = True
 except ImportError:
     _selectolax_available = False
+
+logger = logging.getLogger(__name__)
 
 
 class NCXParser:
@@ -42,7 +45,7 @@ class NCXParser:
         try:
             root = ET.fromstring(xml_content)
         except Exception as e:
-            print(f"parse_xml error: {e}")
+            logger.debug("parse_xml error: %s", e)
             return []
 
         toc: list[dict[str, Any]] = []

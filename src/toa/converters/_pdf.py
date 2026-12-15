@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
 from ..engines import PDFParser
 from ..utils import InputInfo, OutputInfo
+
+logger = logging.getLogger(__name__)
 
 
 class PdfConverter(BaseConverter):
@@ -49,7 +52,7 @@ class PdfConverter(BaseConverter):
                     output_info.source_url if output_info else None
                 )
             else:
-                print(f"Unknown engine: {engine}")
+                logger.warning("Unknown engine: %s", engine)
 
             return ConversionResult(content=content)
 

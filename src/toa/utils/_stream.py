@@ -1,10 +1,15 @@
 import io
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO
 
 import charset_normalizer
 from magika import Magika
+
+from .._error import StreamDetectionError
+
+logger = logging.getLogger(__name__)
 
 _magi_instance = Magika()
 
@@ -109,7 +114,7 @@ class StreamDetector:
                     stream.seek(pos)
                 return isinstance(sample, bytes)
             except Exception as e:
-                print(f"Error detecting stream: {e}")
+                logger.debug("Error detecting stream type: %s", e)
                 pass
 
         return False
@@ -136,8 +141,11 @@ class StreamDetector:
             The detected encoding name will be returned as None if the attempt fails.
         """
         try:
-            # Record current stream cursor
-            original_pos = stream.tell()
+            # Sampling requires rewinding; never consume a non-seekable stream.
+            try:
+                original_pos = stream.tell()
+            except Exception:
+                return None
             # Read sample data
             sample = stream.read(sample_size)
             # restore cursor
@@ -149,7 +157,7 @@ class StreamDetector:
             return encoding
 
         except Exception as e:
-            print(f"Error detecting encoding: {e}")
+            logger.debug("Error detecting encoding: %s", e)
             return None
 
     @staticmethod
@@ -179,7 +187,9 @@ class StreamDetector:
                 mime_type=mime.output.mime_type,
             )
         except Exception as e:
-            raise Exception(f"Error detecting MIME type, error: {str(e)}") from e
+            raise StreamDetectionError(
+                f"Error detecting MIME type, error: {e}"
+            ) from e
 
     @staticmethod
     def ensure_stream_info(
@@ -196,33 +206,36 @@ class StreamDetector:
             excepted_stream_info: default value is None. If you have already implemented a custom plugin and want it to work properly, you can explicitly specify the stream information.
         """
 
-        try:
-            # Record current stream cursor
-            original_pos = stream.tell()
+        # Expected info short-circuits without touching the stream at all.
+        # This matters for non-seekable streams, where tell()/seek() raise.
+        if excepted_stream_info and not excepted_stream_info.is_empty:
+            return excepted_stream_info
 
-            # Infer extension and MIME type based on the stream.
-            if excepted_stream_info and not excepted_stream_info.is_empty:
-                return excepted_stream_info
-            else:
-                input_info = StreamDetector.get_stream_info(stream)
+        try:
+            try:
+                original_pos = stream.tell()
+            except Exception:
+                original_pos = None
+
+            detected = StreamDetector.get_stream_info(stream)
 
             encoding = None
-            if input_info.is_text:
-                encoding = input_info.encoding or "utf-8"
-
-            # Obtain the most suitable stream information
-            extension = input_info.extension
-            mime_type = input_info.mime_type
+            if detected.is_text:
+                encoding = detected.encoding or "utf-8"
 
             input_info = InputInfo(
-                extension=extension,
-                mime_type=mime_type,
+                extension=detected.extension,
+                mime_type=detected.mime_type,
                 encoding=encoding,
-                is_text=input_info.is_text,
+                is_text=detected.is_text,
             )
 
-            # restore cursor
-            stream.seek(original_pos)
+            # restore cursor when the stream supports it
+            if original_pos is not None:
+                try:
+                    stream.seek(original_pos)
+                except Exception:
+                    pass
             return input_info
         except Exception as e:
-            raise Exception(f"Failed to ensure stream info: {e}") from e
+            raise StreamDetectionError(f"Failed to ensure stream info: {e}") from e

@@ -1,3 +1,4 @@
+from html import escape as html_escape
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
@@ -55,11 +56,20 @@ class AudioConverter(BaseConverter):
         output_info: OutputInfo | None = None,
         **kwargs,
     ) -> str:
+        source_url = html_escape(
+            str(output_info.source_url) if output_info and output_info.source_url else "",
+            quote=True,
+        )
+        mime_type = html_escape(
+            input_info.mime_type or self.mime_types[0], quote=True
+        )
         html_parts = ["<audio controls preload='metadata'>",
-                      f"<source src='{output_info.source_url if output_info else None}' type='{input_info.mime_type or self.mime_types[0]}'>",
+                      f"<source src='{source_url}' type='{mime_type}'>",
                       "Your browser does not support the audio element.</audio>"]
 
         if results:
+            # Transcripts are plain text, not markup; the shared renderer
+            # escapes embedded raw HTML by default.
             content = "".join(str(item.text) for item in results)
             html_parts.append(
                 f'<div class="audio-content">{html_converter(content)}</div>'
@@ -78,7 +88,7 @@ class AudioConverter(BaseConverter):
             # Get recognition results
             results = self.get_results(input_stream, input_info, output_info, **kwargs)
 
-            html_content = self.to_html(results, input_info, **kwargs)
+            html_content = self.to_html(results, input_info, output_info, **kwargs)
 
             return ConversionResult(content=html_content)
 

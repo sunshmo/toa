@@ -5,6 +5,7 @@ from email.parser import BytesParser
 from typing import BinaryIO
 
 from .._base_converter import BaseConverter, ConversionResult
+from .._error import ConversionFailedError
 from ..utils import InputInfo, OutputInfo
 
 
@@ -31,7 +32,8 @@ def eml_to_html(msg, handle_asset: Callable[[bytes, str], str] | None) -> str:
         html_parts.append('<div class="attachments">')
         html_parts.append("<h3>attachments</h3><ul>")
         for att in attachments:
-            html_parts.append(f'<li><a href="{att}">{att}</a></li>')
+            safe_att = html.escape(str(att), quote=True)
+            html_parts.append(f'<li><a href="{safe_att}">{safe_att}</a></li>')
         html_parts.append("</ul></div>")
 
     html_parts.append("</div>")
@@ -124,7 +126,7 @@ def extract_attachments(msg, handle_asset: Callable[[bytes, str], str] | None):
 class EmlConverter(BaseConverter):
     """Convert eml content to HTML"""
 
-    def __int__(self) -> None:
+    def __init__(self) -> None:
         super().__init__()
 
     @property
@@ -157,4 +159,4 @@ class EmlConverter(BaseConverter):
                 content=html_content,
             )
         except Exception as e:
-            raise Exception(f"Converter eml error: {e}") from e
+            raise ConversionFailedError(f"Converter eml error: {e}") from e

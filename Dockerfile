@@ -8,7 +8,11 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-RUN pip install --no-cache "toa[all]"
+# Build from the local sources in this build context (previously this
+# installed the published PyPI release, silently ignoring local changes).
+COPY pyproject.toml README.md LICENSE ./
+COPY src/ ./src/
+RUN pip install --no-cache ".[all]" && rm -rf src pyproject.toml README.md LICENSE
 
 RUN ffmpeg -version | head -n1
 

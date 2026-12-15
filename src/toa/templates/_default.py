@@ -87,7 +87,9 @@ def get_template_info(
     highlight: bool | None = output_info.highlight if output_info else False
     formula: bool | None = output_info.formula if output_info else False
 
-    html_content: str | None = None
+    # Default to the original segment so wrappers never render "None"
+    # when no optional feature (mermaid/highlight/formula) is enabled.
+    html_content: str | None = html_segment
     links: list[str] = []
     scripts: list[str] = []
     runs: list[str] = []
@@ -138,7 +140,7 @@ def default_html_wrapper(html_segment: str, output_info: OutputInfo, **kwargs) -
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" />
         {"\n".join(template_info.links)}
     </head><body>
-    {template_info.html_content}
+    {template_info.html_content or html_segment}
 
     {"\n".join(template_info.scripts)}
     {"\n".join(template_info.runs)}
