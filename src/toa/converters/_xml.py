@@ -6,6 +6,32 @@ from ..engines import XMLToHTMLHandler, code_preview
 from ..utils import InputInfo, OutputInfo
 
 
+class _NonClosingReader(io.RawIOBase):
+    """Delegates reads to *raw* but ignores close().
+
+    ``xml.sax`` closes the byte stream it is handed, which would
+    destroy the caller's (seekable) stream before the code preview.
+    """
+
+    def __init__(self, raw: BinaryIO):
+        self._raw = raw
+
+    def read(self, size: int = -1) -> bytes:
+        return self._raw.read(size)
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self._raw.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._raw.tell()
+
+    def close(self) -> None:
+        pass
+
+
 class XmlConverter(BaseConverter):
     """Converter xml content to HTML"""
 
@@ -35,33 +61,45 @@ class XmlConverter(BaseConverter):
         output_info: OutputInfo | None = None,
         **kwargs,
     ) -> ConversionResult:
-
+        # SAX can consume a seekable stream directly (no whole-file
+        # BytesIO copy); the stream is rewound afterwards for the code
+        # preview. Non-seekable streams fall back to buffering a copy.
+        original_pos: int | None = None
+        seekable = False
         try:
-            html_parts: list[str] = []
+            original_pos = input_stream.tell()
+            seekable = input_stream.seekable()
+        except Exception:
+            original_pos = None
+            seekable = False
 
+        if seekable and original_pos is not None:
+            html_content = XMLToHTMLHandler.parse(
+                _NonClosingReader(input_stream), **kwargs
+            )
+            input_stream.seek(original_pos)
+            preview_stream: BinaryIO = input_stream
+        else:
             xml_source = io.BytesIO()
             while True:
                 chunk = input_stream.read(8192)
                 if not chunk:
                     break
                 xml_source.write(chunk)
-
-            input_stream.seek(0)
             xml_source.seek(0)
-
-            # tree view
-            html_content = XMLToHTMLHandler.parse(xml_source, **kwargs)
-            html_parts.append(html_content)
-
-            html_parts.append(
-                code_preview(
-                    input_stream=input_stream,
-                    input_info=input_info,
-                    output_info=output_info,
-                )
+            html_content = XMLToHTMLHandler.parse(
+                _NonClosingReader(xml_source), **kwargs
             )
+            xml_source.seek(0)
+            preview_stream = xml_source
 
-            return ConversionResult(content="\n".join(html_parts))
+        html_parts = [
+            html_content,
+            code_preview(
+                input_stream=preview_stream,
+                input_info=input_info,
+                output_info=output_info,
+            ),
+        ]
 
-        except Exception as e:
-            raise e
+        return ConversionResult(content="\n".join(html_parts))

@@ -1,6 +1,6 @@
 import base64
 import io
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 
 try:
     import pdfplumber
@@ -18,9 +18,31 @@ class PDFParser:
     @classmethod
     def parse(cls, input_stream: BinaryIO) -> str:
         pdf_pages = []
-        with pdfplumber.open(io.BytesIO(input_stream.read())) as pdf:
-            for page_num, page in enumerate(pdf.pages):
-                pdf_pages.append(cls._pdfplumber_parse_data(page, page_num))
+        # pdfplumber/pdfminer can read a seekable stream directly;
+        # avoid copying the whole file into a second BytesIO then.
+        # Non-seekable streams fall back to a buffered copy.
+        position: int | None = None
+        seekable = False
+        try:
+            position = input_stream.tell()
+            seekable = input_stream.seekable()
+        except Exception:
+            position = None
+            seekable = False
+
+        source: BinaryIO = (
+            input_stream if seekable else io.BytesIO(input_stream.read())
+        )
+        try:
+            with pdfplumber.open(cast(Any, source)) as pdf:
+                for page_num, page in enumerate(pdf.pages):
+                    pdf_pages.append(cls._pdfplumber_parse_data(page, page_num))
+        finally:
+            if seekable and position is not None:
+                try:
+                    input_stream.seek(position)
+                except Exception:
+                    pass
 
         return cls._build_pdfplumber_html(pdf_pages)
 
