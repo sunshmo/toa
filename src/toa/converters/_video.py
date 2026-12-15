@@ -40,7 +40,7 @@ class SceneText:
             "position": {
                 "x1": int(x1),
                 "y1": int(y1),
-                "x2": int(y1),
+                "x2": int(x2),
                 "y2": int(y2),
             },
             "score": self.score,
@@ -103,7 +103,7 @@ class Subtitle:
             "position": {
                 "x1": int(x1),
                 "y1": int(y1),
-                "x2": int(y1),
+                "x2": int(x2),
                 "y2": int(y2),
             },
             "type": self.type,
@@ -115,6 +115,8 @@ class Subtitle:
         pos = data["position"]
         if isinstance(pos, dict):
             position = (pos["x1"], pos["y1"], pos["x2"], pos["y2"])
+        elif pos is None:
+            position = None
         else:
             position = tuple(pos)
         return cls(
@@ -187,7 +189,7 @@ class VideoConverter(BaseConverter):
 
     @property
     def check_dependencies(self) -> bool:
-        return not all([_cv2_available, self.ocr.is_available()])
+        return _cv2_available and self.ocr.is_available()
 
     @property
     def mime_types(self) -> list[str]:
@@ -246,8 +248,13 @@ class VideoConverter(BaseConverter):
 
             # screen content
             html_parts.append("<video controls preload='metadata' playsinline>")
+            source_url = html.escape(
+                str(output_info.source_url) if output_info and output_info.source_url else "",
+                quote=True,
+            )
+            mime_type = html.escape(input_info.mime_type or "", quote=True)
             html_parts.append(
-                f"<source src='{output_info.source_url if output_info else None}' type='{input_info.mime_type}'>"
+                f"<source src='{source_url}' type='{mime_type}'>"
             )
             html_parts.append(
                 "Your browser does not support the video element.</video>"

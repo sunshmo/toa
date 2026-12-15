@@ -32,7 +32,7 @@ def download_model(language: str) -> str:
         "ru": "vosk-model-ru-0.42",
     }
 
-    model_name = language_map[language]
+    model_name = language_map.get(language)
 
     if not model_name:
         raise FileNotFoundError(f"Model {language} not found")
